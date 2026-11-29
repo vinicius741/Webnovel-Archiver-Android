@@ -27,6 +27,8 @@ data class RawIndexEntry(
     val path: String? = null,
     val chapterId: String? = null,
     val kind: String? = null,
+    /** `missingContent` only: the chapter's position in its story (version 2). */
+    val chapterIndex: Int? = null,
 )
 
 /**
@@ -179,7 +181,7 @@ object FullBackupManifestValidation {
         missingContent: RawIndex?,
         ids: Set<String>,
     ): Pair<List<RestoredChapterFileIndex>?, String?> {
-        val missing = missingChapterKeys(missingContent, ids) ?: return null to "Invalid full backup: malformed missing content index"
+        val missing = missingChapters(missingContent, ids) ?: return null to "Invalid full backup: malformed missing content index"
         val files = mutableListOf<RestoredChapterFileIndex>()
         stories.forEach { story ->
             // Gson can leave a non-null Kotlin property null when the JSON says so.
@@ -187,8 +189,8 @@ object FullBackupManifestValidation {
             chapters.orEmpty().forEachIndexed { index, chapter ->
                 if (chapter?.downloaded != true) return@forEachIndexed
                 val chapterId: String? = chapter.id
+                if (missing.contains(story.id, index, chapterId)) return@forEachIndexed
                 if (chapterId.isNullOrBlank()) return null to "Invalid full backup: malformed chapter file index"
-                if (Pair(story.id, chapterId) in missing) return@forEachIndexed
                 if (files.size >= BackupInputLimits.MAX_CHAPTER_FILES) return null to "Invalid full backup: too many chapter files"
                 files += RestoredChapterFileIndex(story.id, chapterId, FullBackupPaths.chapterPath(story.id, chapterId, index))
             }
@@ -196,23 +198,46 @@ object FullBackupManifestValidation {
         return files to null
     }
 
-    /** (storyId, chapterId) of every chapter `missingContent` lists, or null when the list is malformed. */
-    private fun missingChapterKeys(
+    /**
+     * The chapters `missingContent` lists. Entries with a `chapterIndex` (every version-2 export)
+     * match by position, because chapter ids can repeat within a story; entries without one match
+     * every downloaded chapter with that id.
+     */
+    private class MissingChapters(
+        val byPosition: Set<Pair<String, Int>>,
+        val byId: Set<Pair<String, String>>,
+    ) {
+        fun contains(
+            storyId: String,
+            index: Int,
+            chapterId: String?,
+        ): Boolean = Pair(storyId, index) in byPosition || (chapterId != null && Pair(storyId, chapterId) in byId)
+    }
+
+    /** The chapter entries of `missingContent`, or null when the list is malformed. */
+    private fun missingChapters(
         missingContent: RawIndex?,
         ids: Set<String>,
-    ): Set<Pair<String, String>>? {
-        missingContent ?: return emptySet()
+    ): MissingChapters? {
+        missingContent ?: return MissingChapters(emptySet(), emptySet())
         if (missingContent.size > BackupInputLimits.MAX_CHAPTER_FILES) return null
         val entries = missingContent.entries ?: return null
-        return entries
-            .map { entry ->
-                entry ?: return null
-                if (entry.kind != MISSING_CHAPTER_KIND) return@map null
-                val storyId = entry.storyId
-                val chapterId = entry.chapterId
-                if (storyId.isNullOrBlank() || storyId !in ids || chapterId.isNullOrBlank()) return null
-                Pair(storyId, chapterId)
-            }.filterNotNullTo(mutableSetOf())
+        val byPosition = HashSet<Pair<String, Int>>()
+        val byId = HashSet<Pair<String, String>>()
+        entries.forEach { entry ->
+            entry ?: return null
+            if (entry.kind != MISSING_CHAPTER_KIND) return@forEach
+            val storyId = entry.storyId
+            if (storyId.isNullOrBlank() || storyId !in ids) return null
+            val chapterIndex = entry.chapterIndex
+            val chapterId = entry.chapterId
+            when {
+                chapterIndex != null -> if (chapterIndex < 0) return null else byPosition += Pair(storyId, chapterIndex)
+                chapterId.isNullOrBlank() -> return null
+                else -> byId += Pair(storyId, chapterId)
+            }
+        }
+        return MissingChapters(byPosition, byId)
     }
 
     /** Checks shared by listed (v1) and derived (v2) chapter indexes. */

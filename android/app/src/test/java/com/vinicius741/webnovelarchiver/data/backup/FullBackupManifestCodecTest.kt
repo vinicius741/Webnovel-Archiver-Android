@@ -108,6 +108,86 @@ class FullBackupManifestCodecTest {
     }
 
     @Test
+    fun missingChaptersMatchByPositionWhenIdsRepeat() {
+        // Two downloaded chapters share an id; only the second has content, and one has a blank id
+        // and no content. Version 1 restored this library, so version 2 must too.
+        val library =
+            listOf(
+                Story(
+                    id = "story-a",
+                    title = "A",
+                    chapters =
+                        mutableListOf(
+                            Chapter(id = "dup", title = "First", downloaded = true),
+                            Chapter(id = "dup", title = "Second", downloaded = true),
+                            Chapter(id = "", title = "Blank", downloaded = true),
+                        ),
+                ),
+                // writeV2 indexes a metric file for story-a and a cover for story-b.
+                Story(id = "story-b", title = "B"),
+            )
+        val plan =
+            FullBackupContentPlanning.planChapterContent(
+                library = library,
+                resolveFile = { chapter -> File("/unused/${chapter.title}").takeIf { chapter.title == "Second" } },
+                chapterPath = FullBackupPaths::chapterPath,
+            )
+        val zipped = plan.filterNot { it is FullBackupContentPlanning.ChapterContent.Missing }.map { it.path() }
+
+        val parsed = FullBackupManifestValidation.parseValidated(read(writeV2(library, plan)))
+
+        assertEquals(listOf(FullBackupPaths.chapterPath("story-a", "dup", 1)), zipped)
+        assertEquals(zipped, parsed.chapterFiles.map { it.path })
+    }
+
+    @Test
+    fun missingContentChapterIndexIsValidated() {
+        fun v2(missing: String) =
+            FullBackupManifestValidation.validate(
+                readJson(
+                    """{"format":"webnovel-archiver-full-backup","version":2,"config":{"tabs":[]},""" +
+                        """"library":[{"id":"s","chapters":[{"id":"c1","downloaded":true}]}],"missingContent":$missing}""",
+                ),
+            )
+
+        assertNull(v2("""[{"kind":"chapter","storyId":"s","chapterId":"c1","chapterIndex":0}]"""))
+        assertEquals(
+            "Invalid full backup: malformed missing content index",
+            v2("""[{"kind":"chapter","storyId":"s","chapterId":"c1","chapterIndex":-1}]"""),
+        )
+        // Without a chapterIndex the entry still needs an id to match on.
+        assertEquals("Invalid full backup: malformed missing content index", v2("""[{"kind":"chapter","storyId":"s"}]"""))
+    }
+
+    @Test
+    fun jsonNullMembersKeepTheirDefaults() {
+        // The former Map -> toJson -> typed parse dropped null members, so fields kept their defaults.
+        val json =
+            """{"format":"webnovel-archiver-full-backup","version":2,"config":{"tabs":[],"settings":{"a":null}},""" +
+                """"library":[{"id":"s","title":"S","chapters":null}]}"""
+        val parsed = FullBackupManifestValidation.parseValidated(readJson(json))
+
+        assertEquals(emptyList<Chapter>(), parsed.library.single().chapters)
+        assertFalse(parsed.config.getAsJsonObject("settings").has("a"))
+    }
+
+    @Test
+    fun topLevelKeyOrderDoesNotMatter() {
+        val json =
+            """{"missingContent":[{"kind":"chapter","storyId":"s","chapterId":"c2","chapterIndex":1}],""" +
+                """"library":[{"id":"s","chapters":[{"id":"c1","downloaded":true},{"id":"c2","downloaded":true}]}],""" +
+                """"config":{"tabs":[]},"version":2,"format":"webnovel-archiver-full-backup"}"""
+        val parsed = FullBackupManifestValidation.parseValidated(readJson(json))
+
+        assertEquals(listOf(FullBackupPaths.chapterPath("s", "c1", 0)), parsed.chapterFiles.map { it.path })
+        // Wrong-typed header values read as absent, without being built.
+        assertEquals(
+            "Invalid full backup: unsupported format",
+            FullBackupManifestValidation.validate(readJson(json.replace("\"webnovel-archiver-full-backup\"", "[1,2]"))),
+        )
+    }
+
+    @Test
     fun streamingReaderKeepsTheFormerParseErrors() {
         assertEquals("Invalid full backup: manifest was empty", assertThrows(IllegalStateException::class.java) { readJson("") }.message)
         assertEquals(

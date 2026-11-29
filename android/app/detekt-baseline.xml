@@ -4,7 +4,6 @@
   <CurrentIssues>
     <ID>CyclomaticComplexMethod:Dialogs.kt$internal fun ScreenHost.showTtsVoiceDialog( voices: List&lt;VoiceInfo&gt;, selectedIdentifier: String?, onSelected: (VoiceInfo?) -&gt; Unit, )</ID>
     <ID>CyclomaticComplexMethod:DownloadScheduler.kt$DownloadErrorClassifier$fun classify(error: Throwable): ClassifiedDownloadError</ID>
-    <ID>CyclomaticComplexMethod:FullBackupManifestValidation.kt$FullBackupManifestValidation$fun validate(manifest: Map&lt;String, Any&gt;?): String?</ID>
     <ID>CyclomaticComplexMethod:ReaderScreen.kt$private fun ScreenHost.renderPreparedReader(document: ReaderDocument)</ID>
     <ID>CyclomaticComplexMethod:StorySyncEngine.kt$StorySyncEngine$@Suppress("TooGenericExceptionCaught") // Source-boundary failures become typed persisted outcomes. suspend fun fetchOrSync( url: String, tabId: String? = null, mode: StorySyncMode = StorySyncMode.Default, refreshPatreonStats: Boolean = true, status: (String) -&gt; Unit = {}, ): Story</ID>
     <ID>InstanceOfCheckForException:PatreonChapterSync.kt$PatreonChapterSync$error is HttpNetworkException</ID>

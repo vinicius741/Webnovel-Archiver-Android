@@ -6,7 +6,7 @@ dev_library_report after a restore must match these values. Expectations mirror
 FullBackupRestorer: library ids come from the manifest in order, and a chapter is
 downloaded iff it is in the chapter index. Version 1 manifests list that index in
 chapterFiles; version 2 derives it from the library (downloaded chapters minus the
-chapters listed in missingContent).
+chapters listed in missingContent, by chapterIndex when present).
 
 Usage:
   python3 scripts/full_backup_expectations.py <webnovel_full_backup_*.zip>
@@ -41,16 +41,17 @@ def main() -> int:
     if version == 1:
         chapter_files = manifest.get("chapterFiles") or []
     else:
-        missing = {
-            (m.get("storyId"), m.get("chapterId"))
-            for m in manifest.get("missingContent") or []
-            if m.get("kind") == "chapter"
-        }
+        # Entries with chapterIndex match by position (ids can repeat); others match by id.
+        chapter_missing = [m for m in manifest.get("missingContent") or [] if m.get("kind") == "chapter"]
+        missing_at = {(m.get("storyId"), m["chapterIndex"]) for m in chapter_missing if "chapterIndex" in m}
+        missing_id = {(m.get("storyId"), m.get("chapterId")) for m in chapter_missing if "chapterIndex" not in m}
         chapter_files = [
-            {"storyId": s["id"], "chapterId": c["id"]}
+            {"storyId": s["id"], "chapterId": c.get("id")}
             for s in library
-            for c in s.get("chapters") or []
-            if c.get("downloaded") and (s["id"], c["id"]) not in missing
+            for i, c in enumerate(s.get("chapters") or [])
+            if c.get("downloaded")
+            and (s["id"], i) not in missing_at
+            and (s["id"], c.get("id")) not in missing_id
         ]
     known = set(ids)
     orphaned = [c["storyId"] for c in chapter_files if c["storyId"] not in known]

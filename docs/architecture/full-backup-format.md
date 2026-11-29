@@ -20,13 +20,15 @@ Both versions share `format: "webnovel-archiver-full-backup"`, `library` (storie
 `filePath`, `content` or EPUB paths), `config` (must hold a `tabs` array), and the optional
 `metricFiles`, `coverFiles`, `rewriteFiles` and `missingContent`.
 
-- **Version 1** (written until 1.2.12): pretty-printed, with a `chapterFiles` array of
+- **Version 1** (written through 1.2.16; pretty-printed through 1.2.12, compact from 1.2.13), with a `chapterFiles` array of
   `{storyId, chapterId, chapterIndex, title, path}` for every chapter in the ZIP. Restore still
   reads it and uses that list as the chapter index.
 - **Version 2** (current): compact JSON without HTML escaping, and no `chapterFiles`. The chapter
   index is derived: every chapter with `downloaded: true`, at its position in its story, except the
   chapters listed in `missingContent` with `kind: "chapter"` (downloaded chapters whose content
-  was absent at export, so the ZIP has no entry for them). This is the same rule the exporter
+  was absent at export, so the ZIP has no entry for them). Each such entry carries `chapterIndex`,
+  its position in the story, and restore matches on that position because chapter ids can repeat
+  within a story; an entry without `chapterIndex` matches every downloaded chapter with its id. This is the same rule the exporter
   uses to choose which chapters to zip (`FullBackupContentPlanning`). A version-2 manifest that
   carries `chapterFiles` is rejected.
 
@@ -40,7 +42,9 @@ goes through the same ZIP comparison. Builds before version 2 reject version-2 b
 - `FullBackupManifestWriter` streams the manifest into the ZIP entry one story at a time.
 - `FullBackupManifestReader` streams `manifest.json` under the `MAX_MANIFEST_BYTES` limit. It
   decodes each story typed through a one-story JSON tree, keeps only the string fields of index
-  entries, and keeps `config` as a JSON tree that `RestoreStagingWriter` decodes per key.
+  entries (plus `missingContent`'s `chapterIndex`), and keeps `config` as a JSON tree that
+  `RestoreStagingWriter` decodes per key. JSON-null object members are dropped before decoding, as
+  the former `Map` round trip did, so a field written as `null` keeps its Kotlin default.
   No manifest-sized string or untyped `Map` copy is built.
 - `FullBackupManifestValidation` validates the streamed manifest. It keeps the error messages and
   their order from the former `Map` validation, then derives or converts the chapter index.

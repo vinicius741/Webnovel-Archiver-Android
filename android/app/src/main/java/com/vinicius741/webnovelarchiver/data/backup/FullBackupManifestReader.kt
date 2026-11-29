@@ -1,6 +1,7 @@
 package com.vinicius741.webnovelarchiver.data.backup
 
 import com.google.gson.Gson
+import com.google.gson.JsonArray
 import com.google.gson.JsonElement
 import com.google.gson.JsonObject
 import com.google.gson.JsonParseException
@@ -72,10 +73,10 @@ object FullBackupManifestReader {
             val name = reader.nextName()
             if (!seen.add(name)) throw JsonSyntaxException("duplicate key: $name")
             when (name) {
-                "format" -> fields.format = elements.read(reader).stringOrNull()
-                "version" -> fields.version = elements.read(reader).exactIntOrNull()
+                "format" -> fields.format = reader.readIf(JsonToken.STRING, elements)?.stringOrNull()
+                "version" -> fields.version = reader.readIf(JsonToken.NUMBER, elements)?.exactIntOrNull()
                 "library" -> fields.library = readLibrary(gson, elements, reader)
-                "config" -> fields.config = elements.read(reader).takeIf(JsonElement::isJsonObject)?.asJsonObject
+                "config" -> fields.config = (reader.readIf(JsonToken.BEGIN_OBJECT, elements) as? JsonObject)?.withoutNullMembers()
                 "chapterFiles" -> fields.chapterFiles = readIndex(elements, reader)
                 "metricFiles" -> fields.metricFiles = readIndex(elements, reader)
                 "coverFiles" -> fields.coverFiles = readIndex(elements, reader)
@@ -119,7 +120,7 @@ object FullBackupManifestReader {
             }
             ids += id
             try {
-                stories += gson.fromJson(element, Story::class.java)
+                stories += gson.fromJson(element.withoutNullMembers(), Story::class.java)
             } catch (error: JsonParseException) {
                 if (decodeError == null) decodeError = error
             }
@@ -158,11 +159,39 @@ object FullBackupManifestReader {
                         path = it.get("path")?.stringOrNull(),
                         chapterId = it.get("chapterId")?.stringOrNull(),
                         kind = it.get("kind")?.stringOrNull(),
+                        chapterIndex = it.get("chapterIndex")?.exactIntOrNull(),
                     )
                 }
         }
         reader.endArray()
         return RawIndex(entries = entries, size = size)
+    }
+
+    /** Reads the next value as a tree only when it starts with [token]; anything else is skipped unbuilt. */
+    private fun JsonReader.readIf(
+        token: JsonToken,
+        elements: TypeAdapter<JsonElement>,
+    ): JsonElement? {
+        if (peek() == token) return elements.read(this)
+        skipValue()
+        return null
+    }
+
+    /**
+     * Removes object members whose value is JSON null, at every depth, and returns the same tree.
+     * The former parse went Map -> toJson -> typed, and Gson's toJson drops null members, so a
+     * field written as null kept its Kotlin default instead of becoming null. Nulls inside arrays
+     * were kept, and still are.
+     */
+    private fun <T : JsonElement> T.withoutNullMembers(): T {
+        when (this) {
+            is JsonObject -> {
+                entrySet().removeIf { (_, value) -> value.isJsonNull }
+                entrySet().forEach { (_, value) -> value.withoutNullMembers() }
+            }
+            is JsonArray -> forEach { it.withoutNullMembers() }
+        }
+        return this
     }
 
     /** A JSON string's value; numbers and other types are not strings (the old `as? String`). */

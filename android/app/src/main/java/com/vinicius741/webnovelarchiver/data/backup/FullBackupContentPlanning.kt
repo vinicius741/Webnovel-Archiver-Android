@@ -16,6 +16,8 @@ object FullBackupContentPlanning {
         val storyId: String,
         val chapterId: String?,
         val title: String?,
+        /** The chapter's position in `story.chapters`; version-2 restore matches on it, since ids can repeat. */
+        val chapterIndex: Int? = null,
     )
 
     /** The export decision for one downloaded chapter. */
@@ -48,6 +50,7 @@ object FullBackupContentPlanning {
             override val storyId: String,
             override val chapterId: String,
             val title: String,
+            val chapterIndex: Int,
         ) : ChapterContent
     }
 
@@ -83,7 +86,7 @@ object FullBackupContentPlanning {
                                 path = chapterPath(story.id, chapter.id, index),
                                 content = inline,
                             )
-                        } ?: ChapterContent.Missing(story.id, chapter.id, chapter.title)
+                        } ?: ChapterContent.Missing(story.id, chapter.id, chapter.title, index)
                 }
             }
         }
@@ -92,7 +95,13 @@ object FullBackupContentPlanning {
     fun missingContentReport(chapterPlan: List<ChapterContent>): List<MissingContent> =
         chapterPlan.mapNotNull { entry ->
             if (entry is ChapterContent.Missing) {
-                MissingContent(kind = "chapter", storyId = entry.storyId, chapterId = entry.chapterId, title = entry.title)
+                MissingContent(
+                    kind = "chapter",
+                    storyId = entry.storyId,
+                    chapterId = entry.chapterId,
+                    title = entry.title,
+                    chapterIndex = entry.chapterIndex,
+                )
             } else {
                 null
             }

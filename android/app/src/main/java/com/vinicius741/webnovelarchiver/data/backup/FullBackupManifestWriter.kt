@@ -61,6 +61,7 @@ object FullBackupManifestWriter {
             json.name("kind").value(missing.kind)
             json.name("storyId").value(missing.storyId)
             missing.chapterId?.let { json.name("chapterId").value(it) }
+            missing.chapterIndex?.let { json.name("chapterIndex").value(it.toLong()) }
             missing.title?.let { json.name("title").value(it) }
             json.endObject()
         }
