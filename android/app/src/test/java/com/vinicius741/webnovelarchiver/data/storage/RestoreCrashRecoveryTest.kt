@@ -31,6 +31,7 @@ class RestoreCrashRecoveryTest {
         private val live: File,
         private val renameIntoLive: Boolean,
         private val renameToCandidate: Boolean = true,
+        private val renameBackupsIn: Boolean = true,
     ) : RestoreFileOperations {
         var points = 0
             private set
@@ -51,7 +52,14 @@ class RestoreCrashRecoveryTest {
         ): Boolean {
             point()
             val candidate = destination.name.startsWith(RestoreStartupRecovery.SWAP_CANDIDATE_PREFIX)
-            val allowed = if (candidate) renameToCandidate else renameIntoLive || destination != live
+            // A backup moving in from the snapshot (not a finished copy already inside the folder).
+            val backupIn = destination.parentFile?.name == BACKUPS_DIR_NAME && source.parentFile != destination.parentFile
+            val allowed =
+                when {
+                    candidate -> renameToCandidate
+                    backupIn -> renameBackupsIn
+                    else -> renameIntoLive || destination != live
+                }
             val moved = allowed && source.renameTo(destination)
             point()
             return moved
@@ -84,8 +92,17 @@ class RestoreCrashRecoveryTest {
     private val staged get() = File(tmp.root, "staged")
     private val journal get() = RestoreTransactionJournal(File(tmp.root, RestoreTransactionJournal.FILE_NAME))
 
-    private val oldTree = mapOf("library.json" to "old", "novels/a/1.html" to "old-a1", "novels/b/1.html" to "old-b1")
+    private val oldTree =
+        mapOf(
+            "library.json" to "old",
+            "novels/a/1.html" to "old-a1",
+            "novels/b/1.html" to "old-b1",
+            "backups/webnovel_full_backup_1.zip" to "old-backup",
+        )
     private val newTree = mapOf("library.json" to "new", "novels/c/1.html" to "new-c1", "covers/c.jpg" to "new-cover")
+
+    /** A committed restore: the backup's library plus the backups the user had already made. */
+    private val committedTree = newTree + ("backups/webnovel_full_backup_1.zip" to "old-backup")
 
     /** The restore work directory in filesDir ([tmp] root); the swap candidate goes beside [live]. */
     private val restoreWork get() = File(tmp.root, "webnovel_restore_work")
@@ -146,8 +163,8 @@ class RestoreCrashRecoveryTest {
         committed: Boolean,
     ) {
         val result = contents(live)
-        assertTrue("$label: live root is neither the old nor the new library: $result", result == oldTree || result == newTree)
-        if (committed) assertEquals("$label: a completed commit must keep the new library", newTree, result)
+        assertTrue("$label: live root is neither the old nor the new library: $result", result == oldTree || result == committedTree)
+        if (committed) assertEquals("$label: a completed commit must keep the new library and old backups", committedTree, result)
         assertFalse("$label: snapshot left behind", snapshot.exists())
         assertFalse("$label: journal left behind", journal.exists())
     }
@@ -178,6 +195,19 @@ class RestoreCrashRecoveryTest {
                     files
                 }
             }
+        }
+    }
+
+    @Test
+    fun backupsCarriedOverByCopyAreNeverLostOrLeftHalfCopied() {
+        forEachKillPoint { dieAt ->
+            reset()
+            val files = DyingFiles(dieAt, live, renameIntoLive = true, renameBackupsIn = false)
+            val committed = attempt(files, Failure.NONE)
+            val recoveryFiles = DyingFiles(Int.MAX_VALUE, live, renameIntoLive = true, renameBackupsIn = false)
+            RestoreStartupRecovery.recoverState(live, snapshot, journal, recoveryFiles)
+            assertResolved("copied backups dieAt=$dieAt", committed)
+            files
         }
     }
 

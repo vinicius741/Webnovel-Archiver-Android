@@ -69,7 +69,7 @@ internal class RestoreTransactionJournal(
  * | Journal         | Live    | Snapshot | Outcome                                                        |
  * |-----------------|---------|----------|----------------------------------------------------------------|
  * | unreadable      | any     | any      | fail closed                                                    |
- * | COMMITTED       | present | any      | keep live, delete snapshot debris, clear journal               |
+ * | COMMITTED       | present | any      | keep live, move snapshot backups/ into it, delete the rest     |
  * | COMMITTED       | missing | any      | fail closed                                                    |
  * | ROLLED_BACK     | present | any      | keep live, delete snapshot debris, clear journal               |
  * | ROLLED_BACK     | missing | any      | fail closed                                                    |
@@ -157,6 +157,9 @@ internal object RestoreStartupRecovery {
             RestoreTransactionJournal.Phase.COMMITTED -> {
                 // New data is authoritative; a leftover snapshot is cleanup debris, not a rollback.
                 check(liveRoot.isDirectory) { "Committed restore root is missing; preserving recovery data" }
+                // Finish keeping the user's backups first. Best effort: a backup that cannot be moved
+                // must not block every future restore.
+                carryOverBackups(files, durableSnapshot, liveRoot)
                 check(files.deleteTree(durableSnapshot)) { "Could not clean the committed restore snapshot" }
                 journal.clear()
                 Timber.i("Recovered an interrupted restore: committed root kept, leftover snapshot removed")
