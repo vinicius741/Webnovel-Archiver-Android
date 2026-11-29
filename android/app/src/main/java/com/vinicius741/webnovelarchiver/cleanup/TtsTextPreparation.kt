@@ -17,6 +17,9 @@ object TtsTextPreparation {
 
     private val HEADING_TAGS = setOf("h1", "h2", "h3", "h4", "h5", "h6")
     private const val SCENE_BREAK_MARKS = "*~=_#•·◆◇★☆+-—–"
+    private const val INNER_BLOCKS = "p,h1,h2,h3,h4,h5,h6,li,ul,ol,blockquote,div"
+    private val NAVIGATION_PART =
+        Regex("""(?i)table of contents|contents|toc|index|(previous|prev|next)( chapter)?|chapter\s+[\w.-]+""")
 
     fun prepareTtsChunks(
         html: String,
@@ -44,7 +47,7 @@ object TtsTextPreparation {
 
         val doc = Jsoup.parseBodyFragment(html)
         LooseHtmlStructure.wrapBreakSeparatedParagraphs(doc.body())
-        return buildUnits(doc, regexRules, contributingElements(doc), legacy = true).map { it.text }
+        return buildUnits(doc, regexRules, contributingElements(doc, legacy = true), legacy = true).map { it.text }
     }
 
     /** Result of [prepareTtsAnnotatedHtml]: the chunk-tagged HTML plus the aligned chunk list. */
@@ -146,16 +149,28 @@ object TtsTextPreparation {
         val unitGroups: List<Int>,
     )
 
-    private fun contributingElements(doc: org.jsoup.nodes.Document): List<Element> {
+    /**
+     * The elements whose text is spoken. A container holding another of them is dropped: its .text()
+     * duplicates the inner elements, and rebuilding it would detach the inner nodes' data-tts-group
+     * from the rendered HTML. The inner element can sit deeper than a direct child: Royal Road's
+     * boxes are a `div` around a `table` around the `p`, and narration read their line twice.
+     * [legacy] keeps the old direct-children rule, for remapping positions saved back then.
+     */
+    private fun contributingElements(
+        doc: org.jsoup.nodes.Document,
+        legacy: Boolean = false,
+    ): List<Element> {
         doc.select("script,style,noscript,iframe").remove()
-        // Drop containers with block children: their .text() duplicates the inner elements, and
-        // rebuilding them would detach the inner nodes' data-tts-group from the rendered HTML.
         val containers = setOf("div", "blockquote", "li")
         return doc
             .select("p,h1,h2,h3,h4,h5,h6,li,blockquote,div,hr")
             .filterNot { element ->
                 element.tagName().lowercase(Locale.ROOT) in containers &&
-                    element.select("> p, > div, > h1, > h2, > h3, > h4, > h5, > h6, > ul, > ol, > blockquote").isNotEmpty()
+                    if (legacy) {
+                        element.select("> p, > div, > h1, > h2, > h3, > h4, > h5, > h6, > ul, > ol, > blockquote").isNotEmpty()
+                    } else {
+                        element.select(INNER_BLOCKS).any { it !== element }
+                    }
             }
     }
 
@@ -183,6 +198,7 @@ object TtsTextPreparation {
                 markLastUnitAsSceneEnd(units)
                 return@forEachIndexed
             }
+            if (!legacy && isNavigationLine(ttsText)) return@forEachIndexed
 
             val spokenSentences = TtsSentenceSplitting.splitIntoChunkableSentences(ttsText, legacy)
             val displaySentences = TtsSentenceSplitting.splitIntoChunkableSentences(displayText, legacy)
@@ -222,6 +238,15 @@ object TtsTextPreparation {
 
     /** A line like `* * *` or `-----`: it marks a scene change and has nothing to speak. */
     private fun isSceneBreakText(text: String): Boolean = !TtsSentenceSplitting.isSpeakable(text) && text.any { it in SCENE_BREAK_MARKS }
+
+    /**
+     * A chapter navigation line such as `<< Chapter 85 | Table of Contents | Chapter 87 >>`, which
+     * Patreon posts open with. The reader still shows it; narration skips it.
+     */
+    private fun isNavigationLine(text: String): Boolean {
+        val parts = text.split('|').map { it.trim().trim('<', '>', '«', '»', ' ').trim() }
+        return parts.size >= 2 && parts.all { NAVIGATION_PART.matches(it) }
+    }
 
     /** One sentence per chunk, so the reader can highlight exactly the sentence being spoken. */
     private fun planChunks(units: List<TtsUnit>): ChunkPlan {

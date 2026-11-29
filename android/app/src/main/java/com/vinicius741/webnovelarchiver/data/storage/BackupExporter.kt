@@ -1,5 +1,7 @@
 package com.vinicius741.webnovelarchiver.data.storage
 
+import com.vinicius741.webnovelarchiver.ai.AiCoverPlanning
+import com.vinicius741.webnovelarchiver.cleanup.ChapterMarkupCompactor
 import com.vinicius741.webnovelarchiver.data.backup.BackupExportPlanning
 import com.vinicius741.webnovelarchiver.data.backup.FullBackupContentPlanning
 import com.vinicius741.webnovelarchiver.data.backup.FullBackupManifestContent
@@ -8,8 +10,11 @@ import com.vinicius741.webnovelarchiver.data.backup.FullBackupPaths
 import com.vinicius741.webnovelarchiver.data.backup.RestoredCoverFileIndex
 import com.vinicius741.webnovelarchiver.data.backup.RestoredMetricFileIndex
 import com.vinicius741.webnovelarchiver.domain.model.Story
+import com.vinicius741.webnovelarchiver.source.SourceRegistry
+import timber.log.Timber
 import java.io.File
 import java.time.Instant
+import java.util.zip.CRC32
 import java.util.zip.ZipEntry
 import java.util.zip.ZipOutputStream
 
@@ -18,6 +23,7 @@ private const val PROGRESS_REPORT_EVERY = 25
 
 internal class BackupExporter(
     private val storage: AppStorage,
+    private val encodeWebp: (ByteArray) -> ByteArray? = CoverWebpEncoder::encode,
 ) {
     /**
      * Writes the full-backup ZIP. [onProgress] receives user-facing messages from the zip loop
@@ -28,7 +34,7 @@ internal class BackupExporter(
         val library = storage.getLibrary()
         BackupExportPlanning.validateFullBackup(library.size)?.let { error(it) }
         val metricFiles = collectMetricFiles(library)
-        val coverFiles = collectCoverFiles(library)
+        val coverFiles = collectCoverFiles(library, onProgress)
         // R10: expected-but-absent content is counted and reported, and the manifest records it —
         // a successful export never silently omits content the library reports as available.
         val chapterPlan =
@@ -65,6 +71,10 @@ internal class BackupExporter(
                 }
             }
         val manifest = fullManifest(library, metricFiles, coverFiles, missingContent)
+        // Source noise (Royal Road's per-paragraph classes) is dropped from the copy in the ZIP, so
+        // backups of chapters saved before it was stripped on download shrink too. The manifest
+        // records no sizes or hashes, and the dropped markup is never read, so restore is unchanged.
+        val compactors = markupCompactors(library)
         val totalFiles = 1 + chapterFiles.size + metricFiles.size + coverFiles.size
         var filesWritten = 0
 
@@ -91,13 +101,7 @@ internal class BackupExporter(
                     markFileWritten()
                     chapterFiles.forEach { chapter ->
                         zip.putNextEntry(ZipEntry(chapter.path))
-                        when {
-                            chapter.source != null -> chapter.source.inputStream().use { it.copyTo(zip) }
-                            // R10: a downloaded chapter whose file is missing but whose legacy
-                            // inline content survives is materialized instead of dropped.
-                            chapter.inlineContent != null -> zip.write(chapter.inlineContent.toByteArray(Charsets.UTF_8))
-                            else -> error("Chapter entry without content: ${chapter.path}")
-                        }
+                        writeChapter(zip, chapter, compactors[chapter.storyId])
                         zip.closeEntry()
                         markFileWritten()
                     }
@@ -108,13 +112,29 @@ internal class BackupExporter(
                         markFileWritten()
                     }
                     coverFiles.forEach { cover ->
-                        zip.putNextEntry(ZipEntry(cover.path))
-                        cover.source.inputStream().use { it.copyTo(zip) }
-                        zip.closeEntry()
+                        zip.putStoredEntry(cover.path, cover.source.readBytes())
+                        if (cover.compacted) cover.source.delete()
                         markFileWritten()
                     }
                 }
             }
+        }
+    }
+
+    private fun writeChapter(
+        zip: ZipOutputStream,
+        chapter: FullBackupChapterFile,
+        compactor: ChapterMarkupCompactor?,
+    ) {
+        when {
+            chapter.source != null && compactor != null ->
+                zip.write(ChapterMarkupCompaction.compactBytes(chapter.source.readBytes(), compactor))
+            chapter.source != null -> chapter.source.inputStream().use { it.copyTo(zip) }
+            // R10: a downloaded chapter whose file is missing but whose legacy
+            // inline content survives is materialized instead of dropped.
+            chapter.inlineContent != null ->
+                zip.write((compactor?.compact(chapter.inlineContent) ?: chapter.inlineContent).toByteArray(Charsets.UTF_8))
+            else -> error("Chapter entry without content: ${chapter.path}")
         }
     }
 
@@ -126,7 +146,10 @@ internal class BackupExporter(
     ): FullBackupManifestContent =
         FullBackupManifestContent(
             exportDate = Instant.now().toString(),
-            library = library.map(::storyWithoutTransientPaths),
+            library =
+                coverFiles.associate { it.storyId to it.path }.let { covers ->
+                    library.map { storyWithoutTransientPaths(it, covers[it.id]) }
+                },
             config = fullConfig(),
             metricFiles = metricFiles.map { RestoredMetricFileIndex(it.storyId, it.path) },
             coverFiles = coverFiles.map { RestoredCoverFileIndex(it.storyId, it.path) },
@@ -152,12 +175,24 @@ internal class BackupExporter(
         )
     }
 
-    private fun storyWithoutTransientPaths(story: Story): Story =
+    /** [coverPath] is the story's in-Zip cover path, renamed when the export re-encoded it as WebP. */
+    private fun storyWithoutTransientPaths(
+        story: Story,
+        coverPath: String?,
+    ): Story =
         story.copy(
             chapters = story.chapters.map { it.copy(filePath = null, content = null) }.toMutableList(),
             epubPath = null,
             epubPaths = null,
+            // Restore keeps aiCoverPath only when it equals the story's coverFiles path.
+            aiCoverPath = coverPath ?: story.aiCoverPath,
         )
+
+    private fun markupCompactors(library: List<Story>): Map<String, ChapterMarkupCompactor> =
+        library
+            .mapNotNull { story ->
+                SourceRegistry.getProvider(story.sourceId, story.sourceUrl)?.chapterMarkupCompactor?.let { story.id to it }
+            }.toMap()
 
     /** Collects each story's trend-history file that actually exists on disk. Stories that have never
      *  been synced since the Trends feature shipped have no file and are skipped (restore recreates an
@@ -168,13 +203,61 @@ internal class BackupExporter(
             FullBackupMetricFile(storyId = story.id, path = FullBackupPaths.metricPath(story.id), source = source)
         }
 
-    /** Collects each story's generated AI cover that is recorded and present on disk. */
-    private fun collectCoverFiles(library: List<Story>): List<FullBackupCoverFile> =
-        library.mapNotNull { story ->
-            val path = story.aiCoverPath?.takeIf { it.isNotBlank() } ?: return@mapNotNull null
-            val source = storage.resolveAbsolutePath(path) ?: return@mapNotNull null
-            FullBackupCoverFile(storyId = story.id, path = path, source = source)
+    /**
+     * Collects each story's generated AI cover that is recorded and present on disk. A large JPEG
+     * or PNG goes into the Zip as WebP under a `.webp` path (a lossy copy staged in the cache;
+     * the cover on the device is never touched); the rest ship byte for byte.
+     */
+    private fun collectCoverFiles(
+        library: List<Story>,
+        onProgress: (String) -> Unit,
+    ): List<FullBackupCoverFile> {
+        val covers =
+            library.mapNotNull { story ->
+                val path = story.aiCoverPath?.takeIf { it.isNotBlank() } ?: return@mapNotNull null
+                val source = storage.resolveAbsolutePath(path) ?: return@mapNotNull null
+                FullBackupCoverFile(storyId = story.id, path = path, source = source)
+            }
+        val staging = File(storage.context.cacheDir, "backup_covers").apply { deleteRecursively() }
+        val taken = covers.mapTo(mutableSetOf()) { it.path }
+        val startedAt = System.nanoTime()
+        if (covers.isNotEmpty()) onProgress("Compressing ${covers.size} cover${if (covers.size == 1) "" else "s"}…")
+        val result =
+            covers.mapIndexed { index, cover ->
+                val path = FullBackupPaths.compactCoverPath(cover.path, taken) ?: return@mapIndexed cover
+                val webp = AiCoverPlanning.compactCover(cover.source.readBytes(), encodeWebp) ?: return@mapIndexed cover
+                staging.mkdirs()
+                val staged = File(staging, "$index.webp").apply { writeBytes(webp) }
+                taken += path
+                cover.copy(path = path, source = staged, compacted = true)
+            }
+        Timber.i(
+            "Backup covers: %d of %d re-encoded as WebP, %d -> %d bytes in %d ms",
+            result.count { it.compacted },
+            result.size,
+            covers.sumOf { it.source.length() },
+            result.sumOf { it.source.length() },
+            (System.nanoTime() - startedAt) / 1_000_000,
+        )
+        return result
+    }
+}
+
+/** Images are already compressed, so they are stored: deflating them costs time and saves nothing. */
+internal fun ZipOutputStream.putStoredEntry(
+    path: String,
+    bytes: ByteArray,
+) {
+    val entry =
+        ZipEntry(path).apply {
+            method = ZipEntry.STORED
+            size = bytes.size.toLong()
+            compressedSize = bytes.size.toLong()
+            crc = CRC32().apply { update(bytes) }.value
         }
+    putNextEntry(entry)
+    write(bytes)
+    closeEntry()
 }
 
 private data class FullBackupChapterFile(
@@ -198,4 +281,6 @@ private data class FullBackupCoverFile(
     val storyId: String,
     val path: String,
     val source: File,
+    /** [source] is a staged WebP copy, deleted once written. */
+    val compacted: Boolean = false,
 )

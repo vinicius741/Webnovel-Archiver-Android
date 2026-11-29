@@ -171,12 +171,13 @@ class AppRepository private constructor(
     /**
      * Loads the current library + queue + settings into the state flows. Call once at startup.
      * [preloadedLibrary] lets startup reuse the one library pass it already ran instead of
-     * re-reading every story document.
+     * re-reading every story document. The repository adopts those instances without a defensive
+     * copy, so the caller hands them over: it may read them afterwards but must never mutate them.
      */
     fun refresh(preloadedLibrary: List<Story>? = null) {
         synchronized(transactionLock) {
             val storage = requiredStorage
-            val library = (preloadedLibrary ?: storyStore.stories()).map(StoryMutations::snapshot)
+            val library = preloadedLibrary?.toList() ?: storyStore.stories().map(StoryMutations::snapshot)
             val queue = storyStore.queue().map(::snapshotJob)
             libraryById.clear()
             library.forEach { libraryById[it.id] = it }
@@ -253,6 +254,16 @@ class AppRepository private constructor(
 
     /** Single-story lookup by id, from the lock-free published state (never waits on storage I/O). */
     fun story(id: String): Story? = published.libraryById[id]?.let(StoryMutations::snapshot)
+
+    /**
+     * The published library without [library]'s deep copy: the same instances [downloadState]
+     * publishes. Read only; never mutate a story or its chapters. Take [library] or [story] for a
+     * copy to edit. See `LibraryReads.kt` for narrow queries.
+     */
+    fun readOnlyLibrary(): List<Story> = published.library
+
+    /** [story] without the deep copy; the read-only contract of [readOnlyLibrary] applies. */
+    fun readOnlyStory(id: String): Story? = published.libraryById[id]
 
     /** Adds or replaces one story without rebuilding/re-parsing the rest of the library. */
     suspend fun addOrUpdateStory(story: Story) = upsertStory(story)
@@ -852,7 +863,7 @@ suspend fun AppRepository.getTtsStoryPosition(storyId: String): TtsStoryPosition
 
 suspend fun AppRepository.getTtsStoryPositions(): List<TtsStoryPosition> =
     storageTransaction {
-        storage.getTtsStoryPositions().values.toList()
+        storage.getTtsStoryPositions().values.map { it.copy() }
     }
 
 suspend fun AppRepository.saveTtsStoryPosition(position: TtsStoryPosition) {

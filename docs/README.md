@@ -14,7 +14,7 @@ OpenRouter generation and decision-model evidence selection through the same API
 | File | Description |
 |------|-------------|
 | `ai-description-generation.md` | AI-generated novel descriptions: user flow, settings/key handling, cost controls, `ai/` package map, and how to extend the layer to more generators. |
-| `ai-cover-generation.md` | AI-generated cover art: the Cover tab (cover strip, prompt box), the app-wide job chip that leads back to running/finished jobs, cached decision-model passage selection through OpenRouter, two-stage generation (text model writes the image prompt, image model paints it), cover storage/revert, EPUB embedding, and full-backup shipping of generated covers. |
+| `ai-cover-generation.md` | AI-generated cover art: the Cover tab (cover strip, prompt box), the app-wide job chip that leads back to running/finished jobs, cached decision-model passage selection through OpenRouter, two-stage generation (text model writes the image prompt, image model paints it), cover storage/revert and WebP compaction, EPUB embedding, and full-backup shipping of generated covers (re-encoded to WebP, stored uncompressed in the ZIP). |
 | `ai-characters.md` | The Characters tab: free on-device name counting, the one text-model call that builds the character list, per-character portrait evidence (decision-model scan of the chapters that name them; the lead reuses the cover scan), portrait prompts in the cover's art style, storage and cost. |
 | `ai-cost-tracking.md` | Exact OpenRouter receipt capture, device-local per-request history and aggregates, live current-key counters, preview cost labels, and privacy/backup behavior. |
 
@@ -76,7 +76,7 @@ How the Text-to-Speech subsystem works, plus audits and evaluations.
 | `narration-server-memory-plan.md` | Plan (2026-11-24, reviewed by Fable 5.2 and Gemini 4 Neon) for the narration server's idle memory (a worker process per model) and its memory ladder (free first, then fewer slots, stop last); what the journal showed about swap-driven stops. |
 | `built-in-models.md` | The three built-in voice models (Kokoro v0.19, Kokoro v1.0, Phonon 31M): the 2026-11-16 listening test that chose them, measured speeds, `BuiltInModel`/`BuiltInEngines`, Phonon's JNA runtime and `libptts_ffi.so` build, no download needed when computers generate, and the Google-profile stand-in for live speech. |
 | `kokoro-built-in-voices.md` | Built-in Kokoro neural voices: sherpa-onnx dependency, model download/verify/unpack, shared runtime, playback integration, the on-device speed test (generation speed, CPU/memory/thermal headroom, shareable report), native-code/R8 rules, licences, and emulator verification. |
-| `tts-podcast-player.md` | The podcast-style TTS player: per-story resume memory (`tts_positions.json`), stop-vs-finish semantics, mini-player + Now Playing screens, chapter-skip transport, and lifecycle rules. |
+| `tts-podcast-player.md` | The podcast-style TTS player: per-story resume memory (`tts_positions.json`), stop-vs-finish semantics, write cadence and crash loss, mini-player + Now Playing screens, chapter-skip transport, and lifecycle rules. |
 | `tts-audit.html` | Read-only audit of the current TTS implementation against modern Android best practices, with a prioritized recommendation list. |
 | `tts-media3-migration-evaluation.md` | Short evaluation recommending against a Media3 migration in the same change as the audio-focus/robustness fixes. |
 
@@ -117,7 +117,7 @@ Provider architecture and the workflow for extending supported novel sites.
 | `adding-a-source.md` | Stable source descriptors, URL matching, parsing/fetching hooks, registration, fixtures, compatibility rules, and validation checklist for a new provider. |
 | `local-folder.md` | The Local source: the Mihon-style folder layout, how EPUB, PDF, TXT, Markdown and HTML become chapters, `details.json` and covers, `local://` ids, automatic reading after import and rescan, and emulator QA of the folder picker. |
 | `ao3.md` | AO3 imports, chapter identity, metadata, access limits, and provider validation. |
-| `royal-road-notices.md` | How Royal Road's injected anti-piracy notices are found by their markup, measurements from a real library, download and manual cleanup behavior, and the warning if the markup changes. |
+| `royal-road-notices.md` | How Royal Road's injected anti-piracy notices are found by their markup, measurements from a real library, download and manual cleanup behavior, the warning if the markup changes, and the per-paragraph classes dropped from stored chapters and backups. |
 | `sufficient-velocity.md` | Sufficient Velocity imports, main threadmarks and RSS sync, shared XenForo reader downloads, separate source IDs, and access limits. |
 | `ranobes.md` | Ranobes imports from novel or chapter links, the paginated table of contents and its completeness checks, one-page update checks, metadata and counter mapping, chapter text cleanup, access limits, and the former ranobes.top address that resolves to the same novels. |
 | `removed-from-source-chapters.md` | Downloaded chapters a source stops listing: how sync keeps them in reading order, the Details label/filter/discard UI, EPUB inclusion, and the one-time fold of legacy archive snapshots into their live novels. |

@@ -140,7 +140,9 @@ internal class RestoreStagingWriter(
     private fun writeEnvelope(
         file: File,
         value: Any,
-    ) = AtomicFileWrites.writeText(file, gson.toJson(DurableJson.envelope(value, storage.appVersion)))
+    ) = AtomicFileWrites.writeAtomically(
+        file,
+    ) { out -> DurableJson.writeEnvelope(out, gson, DurableJson.envelope(value, storage.appVersion)) }
 
     /** Decodes straight from the manifest's JSON tree; no serialize-and-reparse round trip. */
     private fun <T> normalize(
