@@ -1,6 +1,50 @@
 package com.vinicius741.webnovelarchiver.data.storage
 
+import timber.log.Timber
 import java.io.File
+
+/** The live root's folder of backups the user created; a restore keeps it (see [carryOverBackups]). */
+internal const val BACKUPS_DIR_NAME = "backups"
+
+private const val PARTIAL_BACKUP_PREFIX = ".restore-partial-"
+
+/**
+ * Moves the files in the pre-restore [snapshot]'s backups folder into the committed [liveRoot].
+ * A full backup does not contain the backups folder, so without this a restore deleted every
+ * backup the user had made, including the ones the Data & backup list still promised to keep.
+ *
+ * Idempotent, so startup recovery can finish a carry-over a process death interrupted: a file
+ * already in the live folder was moved there whole (a rename, or a copy to a temporary name that
+ * is renamed only once complete), and leftover temporary copies are discarded first.
+ *
+ * @return false when a file could not be moved; the caller then keeps the snapshot.
+ */
+internal fun carryOverBackups(
+    files: RestoreFileOperations,
+    snapshot: File,
+    liveRoot: File,
+): Boolean {
+    val entries = File(snapshot, BACKUPS_DIR_NAME).listFiles() ?: return true
+    val target = File(liveRoot, BACKUPS_DIR_NAME)
+    return try {
+        target.mkdirs()
+        target.listFiles { file -> file.name.startsWith(PARTIAL_BACKUP_PREFIX) }.orEmpty().forEach { files.deleteTree(it) }
+        entries.forEach { entry ->
+            val destination = File(target, entry.name)
+            if (destination.exists() || files.rename(entry, destination)) return@forEach
+            val partial = File(target, PARTIAL_BACKUP_PREFIX + entry.name)
+            files.copyTree(entry, partial)
+            check(files.rename(partial, destination)) { "Could not move a copied backup into place" }
+        }
+        true
+    } catch (error: java.io.IOException) {
+        Timber.w(error, "Could not keep the existing backups across a restore")
+        false
+    } catch (error: IllegalStateException) {
+        Timber.w(error, "Could not keep the existing backups across a restore")
+        false
+    }
+}
 
 internal interface RestoreFileOperations {
     fun rename(
@@ -69,7 +113,9 @@ internal class RestoreRootSwap(
         // The commit point: everything after this is cleanup of the old snapshot. A failure or
         // process death during cleanup must not turn a successful commit into a rollback.
         onPhase(RestoreTransactionJournal.Phase.COMMITTED)
-        files.deleteTree(snapshot)
+        // A snapshot whose backups could not be carried over stays, with the COMMITTED journal,
+        // so startup recovery retries the carry-over before it deletes the snapshot.
+        if (carryOverBackups(files, snapshot, liveRoot)) files.deleteTree(snapshot)
     }
 
     /**

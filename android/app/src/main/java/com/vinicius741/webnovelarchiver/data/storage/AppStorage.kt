@@ -76,7 +76,7 @@ class AppStorage(
     internal val covers = CoverStore(root, ::safeName)
     internal val characters = CharacterStore(root, ::safeName)
     internal val aiUsage = AiUsageFileStore(root, gson, appVersion)
-    internal val backupRoot = File(root, "backups").apply { mkdirs() }
+    internal val backupRoot = File(root, BACKUPS_DIR_NAME).apply { mkdirs() }
 
     /**
      * Full-restore work directory (input ZIP copy, extraction, staged root). In filesDir, not

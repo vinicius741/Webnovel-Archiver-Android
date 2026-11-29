@@ -14,6 +14,11 @@ plus one entry per file it restores:
 Restore rejects a ZIP whose entries differ from the manifest's indexes in either direction
 ("unindexed ZIP entry" / "missing ZIP entry", `FullBackupRestorer.verifyZipIndex`).
 
+A full backup never contains the app's own `backups/` folder. Restore replaces the whole storage
+root, then moves the previous root's `backups/` files into the new one before it deletes the old
+root (`carryOverBackups` in `RestoreRootSwap.kt`), so the backups listed under Data & backup survive a
+restore. If that move fails, the old root stays and startup recovery finishes the move.
+
 ## Manifest versions
 
 Both versions share `format: "webnovel-archiver-full-backup"`, `library` (stories without
