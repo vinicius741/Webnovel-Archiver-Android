@@ -104,7 +104,8 @@ internal suspend fun loadHtmlStory(
     network: NetworkClient,
     progress: (String) -> Unit,
 ): LoadedSourceStory {
-    val html = network.fetch(url)
+    // During an import, a long wait for the source's request budget shows as waiting.
+    val html = network.fetch(url, requestGate = ChapterListCheckpoint.current()?.requestGate)
     val parsedMetadata = provider.parseMetadata(html)
     val metadata =
         try {
@@ -114,6 +115,7 @@ internal suspend fun loadHtmlStory(
         } catch (_: Exception) {
             parsedMetadata
         }
+    ChapterListCheckpoint.current()?.metadata(metadata)
     progress("Parsing chapters...")
     val latest =
         if (preferLatestChapters && provider.supportsLatestChapterSync) {

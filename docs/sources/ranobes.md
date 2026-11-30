@@ -41,6 +41,9 @@ number, and the provider relies on those three values.
   400 pages (10,000 chapters), when a page is not the one that was requested, or when fewer
   chapters were read than the site says exist. A chapter published while the pages are being read
   repeats at the seam between two pages and is kept once.
+- An import from Add story saves each page as it reads it, so a pause, a source check or the app
+  closing costs nothing already read and the import resumes from the next page
+  ([resumable-imports.md](resumable-imports.md)).
 - An update check reads the novel page and the first page of the list, so it costs two requests
   whatever the novel's length. The list arrives newest first and is returned oldest first, as the
   sync's latest-chapter merge requires. If the table of contents is blocked, the novel page's own
@@ -83,9 +86,11 @@ an empty one, fails the download instead of saving a placeholder.
 
 ## Network and access
 
-Requests keep 1.5 seconds apart within a budget of 30 a minute, and a `429` or `503` is retried
-once through the sources' shared back-off. A first import of a 1,220-chapter novel is 50 requests.
-These limits match the forum sources; the site's own tolerance has not been measured.
+Requests keep 3 seconds apart within a budget of 75 every 15 minutes, and a `429` or `503` is
+retried once through the sources' shared back-off. A first import of a 1,220-chapter novel is 50
+requests. The site locked a device out after 94 requests in 12 minutes, so a novel of more than
+about 1,800 chapters waits for the budget partway through its first import; Add story shows that
+wait and the time it ends.
 
 The site sits behind DDoS-Guard, not Cloudflare. The novel, table-of-contents and chapter pages
 read for this integration on 24 November 2026, requested with the app's mobile User-Agent, came

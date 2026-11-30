@@ -92,3 +92,8 @@
 # class name and built through their no-argument constructors. firebase-components' own rule keeps
 # the classes but, in R8 full mode, not the constructors, and TextRecognition.getClient then crashes.
 -keep class * implements com.google.firebase.components.ComponentRegistrar { <init>(); }
+# The saved imports from Add story (the records themselves are domain.model, kept above).
+-keep class com.vinicius741.webnovelarchiver.data.storage.StoryImportStore$ImportsDocument {
+    <init>(...);
+    <fields>;
+}

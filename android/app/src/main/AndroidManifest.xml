@@ -63,6 +63,10 @@
       android:exported="false"
       android:foregroundServiceType="dataSync" />
     <service
+      android:name=".operations.StoryImportForegroundService"
+      android:exported="false"
+      android:foregroundServiceType="dataSync" />
+    <service
       android:name=".ai.AiJobForegroundService"
       android:exported="false"
       android:foregroundServiceType="dataSync" />

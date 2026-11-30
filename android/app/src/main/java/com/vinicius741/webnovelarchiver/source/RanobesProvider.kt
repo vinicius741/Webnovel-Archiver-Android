@@ -2,6 +2,7 @@ package com.vinicius741.webnovelarchiver.source
 
 import com.vinicius741.webnovelarchiver.domain.model.ChapterInfo
 import com.vinicius741.webnovelarchiver.domain.model.NovelMetadata
+import com.vinicius741.webnovelarchiver.domain.model.SavedChapterListPage
 import com.vinicius741.webnovelarchiver.domain.model.SourceMetricKind
 import com.vinicius741.webnovelarchiver.source.network.NetworkClient
 import com.vinicius741.webnovelarchiver.source.network.NetworkParseException
@@ -36,6 +37,9 @@ object RanobesProvider : SourceProvider {
 
     /** 25 chapters a page: room for 10,000 chapters, and a bound on one full sync's requests. */
     private const val MAX_TOC_PAGES = 400
+
+    /** Chapters on a full table-of-contents page. */
+    private const val TOC_PAGE_SIZE = 25
 
     override val descriptor =
         SourceDescriptor(
@@ -83,8 +87,17 @@ object RanobesProvider : SourceProvider {
         progress: (String) -> Unit,
     ): List<ChapterInfo> {
         val novelId = ranobesNovelId(url)
-        progress("Fetching chapter list page 1...")
-        val first = ranobesTocPage(network.fetch("$baseUrl/chapters/$novelId/"), novelId, page = 1)
+        // An import keeps the pages it read, so a walk cut short by a pause, a source check or the
+        // app closing resumes after the last page it saved instead of spending the request budget
+        // on the same pages again. Page 1 is kept too: its counts are the snapshot the later pages
+        // are checked against, and a chapter published since only pushes chapters to later pages,
+        // where the seam filter below drops the repeat.
+        val checkpoint = ChapterListCheckpoint.current()
+        val first =
+            checkpoint?.saved(1)?.let(::RanobesTocPage) ?: run {
+                progress("Fetching chapter list page 1...")
+                fetchTocPage(novelId, page = 1, network, checkpoint)
+            }
         // The declared page count is authoritative: stopping at a cap would hand back a short list,
         // which a full sync would treat as the author having deleted every chapter it never saw.
         if (first.pageCount > MAX_TOC_PAGES) {
@@ -94,14 +107,30 @@ object RanobesProvider : SourceProvider {
         }
         val chapters = first.chapters.toMutableList()
         val seen = chapters.mapNotNull { it.id }.toMutableSet()
-        for (page in 2..first.pageCount) {
-            progress("Fetching chapter list page $page of ${first.pageCount} · ${chapterCountLabel(chapters.size)} found...")
-            val next = ranobesTocPage(network.fetch("$baseUrl/chapters/$novelId/page/$page/"), novelId, page)
+        checkpoint?.pages(1, first.pageCount, chapters.size, first.totalCount)
+        var pageCount = first.pageCount
+        var previous = first
+        var page = 2
+        while (page <= pageCount) {
+            val saved = checkpoint?.saved(page)
+            val next =
+                saved?.let(::RanobesTocPage) ?: run {
+                    progress("Fetching chapter list page $page of $pageCount · ${chapterCountLabel(chapters.size)} found...")
+                    fetchTocPage(novelId, page, network, checkpoint)
+                }
+            checkListUnchangedBetween(previous, next, checkpoint)
             // A chapter published while the pages are being read shifts the page boundary, so the
-            // chapter at the seam arrives twice.
+            // chapter at the seam arrives twice. A list that grew onto a new last page is read to its end.
             next.chapters.filter { it.id?.let(seen::add) == true }.forEach(chapters::add)
+            pageCount = maxOf(pageCount, next.pageCount).coerceAtMost(MAX_TOC_PAGES)
+            // Saved pages replay at once: report where the walk stands, not each page it skips past.
+            if (saved == null || checkpoint?.saved(page + 1) == null) checkpoint?.pages(page, pageCount, chapters.size, first.totalCount)
+            previous = next
+            page += 1
         }
         if (chapters.size < first.totalCount) {
+            // The saved pages no longer add up (a chapter was deleted between them): the next attempt reads afresh.
+            checkpoint?.discard()
             throw SourceChapterListIncompleteException(
                 "Ranobes lists ${first.totalCount} chapters but only ${chapters.size} could be read",
             )
@@ -110,6 +139,39 @@ object RanobesProvider : SourceProvider {
         progress("${chapterCountLabel(chapters.size)} found")
         // The site lists newest first; the app reads a story from its first chapter.
         return chapters.asReversed().mapIndexed { index, chapter -> chapter.copy(chapterNumber = index + 1) }
+    }
+
+    /**
+     * Pages read at different times (an import resumed hours later) sit on a list that may have
+     * changed between them. Chapters published in between push older chapters onto later pages:
+     * under a page's worth they only repeat at the seam, but a page's worth or more would leave
+     * chapters no page holds, and a deleted chapter pulls one past the seam unread. Either way the
+     * saved pages are dropped and the list fails, so the next attempt reads it afresh.
+     */
+    private suspend fun checkListUnchangedBetween(
+        previous: RanobesTocPage,
+        next: RanobesTocPage,
+        checkpoint: ChapterListCheckpoint?,
+    ) {
+        val grown = next.totalCount - previous.totalCount
+        if (grown < TOC_PAGE_SIZE && grown >= 0) return
+        checkpoint?.discard()
+        throw SourceChapterListIncompleteException(
+            "Ranobes chapter list changed between page ${previous.pageNumber} and page ${next.pageNumber}; it will be read again",
+        )
+    }
+
+    /** Fetches one table-of-contents page and, during an import, saves it before moving on. */
+    private suspend fun fetchTocPage(
+        novelId: String,
+        page: Int,
+        network: NetworkClient,
+        checkpoint: ChapterListCheckpoint?,
+    ): RanobesTocPage {
+        val url = if (page == 1) "$baseUrl/chapters/$novelId/" else "$baseUrl/chapters/$novelId/page/$page/"
+        val toc = ranobesTocPage(network.fetch(url, requestGate = checkpoint?.requestGate), novelId, page)
+        checkpoint?.save(SavedChapterListPage(page, toc.pageCount, toc.totalCount, toc.chapters))
+        return toc
     }
 
     override suspend fun getLatestChapterList(

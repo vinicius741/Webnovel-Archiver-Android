@@ -9,7 +9,8 @@ import androidx.browser.customtabs.CustomTabsIntent
 import androidx.core.graphics.drawable.toBitmap
 import com.vinicius741.webnovelarchiver.R
 import com.vinicius741.webnovelarchiver.app.MainActivity
-import com.vinicius741.webnovelarchiver.feature.story.syncStory
+import com.vinicius741.webnovelarchiver.feature.library.StoryImportControls
+import com.vinicius741.webnovelarchiver.feature.library.showAddStory
 import com.vinicius741.webnovelarchiver.navigation.ScreenHost
 import com.vinicius741.webnovelarchiver.source.SourceUrlValidation
 import com.vinicius741.webnovelarchiver.ui.ThemeManager
@@ -84,13 +85,15 @@ internal fun ScreenHost.importFromBrowser(url: String) {
         return
     }
 
+    // The import runs in the background and shows its progress on Add story.
+    val startImport = { tabId: String? -> if (StoryImportControls(this).start(url, tabId)) showAddStory() }
     val tabs = repository.tabs.get().sortedBy { it.order }
     if (tabs.isEmpty()) {
-        syncStory(url, null)
+        startImport(null)
     } else {
         showStyledOptionsDialog(
             "Import to library",
-            tabs.map { tab -> tab.name to { syncStory(url, tab.id) } },
+            tabs.map { tab -> tab.name to { startImport(tab.id) } },
         )
     }
 }

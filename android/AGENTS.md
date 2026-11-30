@@ -38,7 +38,8 @@ Before editing a package listed here, read its `AGENTS.md`. Paths are under
   Settings) and decides which routes hide the navigation or the mini player.
 - `operations/`: app-level work that several screens start and observe: `StoryOperations` (typed
   progress flows for sync, cleanup, EPUB and AI jobs, and the novels syncing from Updates), `StoryWork`, which runs sync, cleanup and EPUB, and
-  `ListenStarts`, which every "listen" request goes through.
+  `ListenStarts`, which every "listen" request goes through, and `StoryImports`, the resumable background
+  imports from Add story (`docs/sources/resumable-imports.md`).
 - `feature/<flow>/`: screens grouped by user flow. See "Screen architecture" below. The UI follows the
   v3 design (`docs/architecture/ui-v3-design.md`).
 - `domain/`: models and pure rules. `data/`: repository, JSON storage, backup, diagnostics.

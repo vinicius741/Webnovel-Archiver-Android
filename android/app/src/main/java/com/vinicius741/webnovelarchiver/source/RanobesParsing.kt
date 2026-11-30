@@ -6,6 +6,7 @@ import com.google.gson.JsonParser
 import com.vinicius741.webnovelarchiver.domain.model.ChapterInfo
 import com.vinicius741.webnovelarchiver.domain.model.NovelMetadata
 import com.vinicius741.webnovelarchiver.domain.model.PublicationStatus
+import com.vinicius741.webnovelarchiver.domain.model.SavedChapterListPage
 import com.vinicius741.webnovelarchiver.domain.model.SourceMetadata
 import com.vinicius741.webnovelarchiver.domain.model.SourceMetric
 import com.vinicius741.webnovelarchiver.domain.model.SourceMetricKind
@@ -211,7 +212,10 @@ internal data class RanobesTocPage(
     val pageNumber: Int,
     val pageCount: Int,
     val totalCount: Int,
-)
+) {
+    /** A page an import saved earlier. */
+    constructor(saved: SavedChapterListPage) : this(saved.chapters, saved.page, saved.pageCount, saved.totalCount)
+}
 
 /**
  * Reads the JSON the site embeds in each `/chapters/<id>/` page. A chapter the list cannot place

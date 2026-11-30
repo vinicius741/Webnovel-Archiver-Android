@@ -28,6 +28,7 @@ import com.vinicius741.webnovelarchiver.feature.browser.SourceCheckOutcomes
 import com.vinicius741.webnovelarchiver.feature.browser.importFromBrowser
 import com.vinicius741.webnovelarchiver.feature.cleanup.CleanupScreenStatePersistence
 import com.vinicius741.webnovelarchiver.feature.library.LibraryScreenStatePersistence
+import com.vinicius741.webnovelarchiver.feature.library.StoryImportControls
 import com.vinicius741.webnovelarchiver.feature.library.showAddStory
 import com.vinicius741.webnovelarchiver.feature.library.showLibrary
 import com.vinicius741.webnovelarchiver.feature.player.TtsMiniPlayer
@@ -108,6 +109,13 @@ class MainActivity :
     /** Created in [onCreate] once engines/storage are up. */
     override lateinit var foldTracker: FoldTracker
     private var uiReady = false
+
+    /** Whether the activity is resumed, kept even before the container exists. */
+    private var resumed = false
+
+    /** The imports from Add story, once the container is built; told whether the app is on screen. */
+    private var visibleImports: com.vinicius741.webnovelarchiver.operations.StoryImports? = null
+
     private var restoredNavigation = false
 
     /**
@@ -232,15 +240,35 @@ class MainActivity :
                     miniPlayer.attach(shell.miniSlot)
                     attachAiJobChip(root)
                     attachAiJobBridges()
+                    operations.imports = container.storyImports
                     container.awaitRepositoryReady()
                     attachShellBadges(container.narration)
                     initializeUiAfterRepositoryReady()
+                    attachStoryImportBridge(container.storyImports)
                     ttsEngine.restorePausedSession()
                     container.simulation?.attachIndicator(root)
                     container.simulation?.onUiReady(this@MainActivity, container)
                 }
             startup.onFailure(::showStartupFailure)
         }
+    }
+
+    /**
+     * How an import from Add story ended, shown while the app is on screen (away, a notification says
+     * it and it is shown on return). Attached once the UI is ready, so an outcome held while away can
+     * open a screen. The events go out only while the imports are told the app is visible: subscribe
+     * first, then say so.
+     */
+    private fun attachStoryImportBridge(imports: com.vinicius741.webnovelarchiver.operations.StoryImports) {
+        val controls = StoryImportControls(this)
+        scope.launch {
+            imports.events.collect { event ->
+                // Paused between the emit and here (a check's browser, Home): keep it for the return.
+                if (resumed && !isFinishing) controls.present(event) else imports.holdForReturn(event)
+            }
+        }
+        visibleImports = imports
+        imports.appVisible = resumed
     }
 
     /** Initializes storage-backed UI state only after migration and repository hydration finish. */
@@ -346,6 +374,9 @@ class MainActivity :
 
     override fun onResume() {
         super.onResume()
+        resumed = true
+        // Null until the container is built; the bridge then copies [resumed].
+        visibleImports?.appVisible = true
         SourceAccessRetryCoordinator.consumeReadyRetry()?.invoke()
         SourceCheckOutcomes.returnedToApp(DevEnvironment.active?.time?.nowMillis() ?: System.currentTimeMillis())
         // Returning from Android's notification settings: refresh the Settings row.
@@ -357,6 +388,12 @@ class MainActivity :
         if (uiReady) maybePromptForAppUpdate()
         // Queued audio starts generating whenever the app is in front, even if a background start was refused.
         if (uiReady) appContainer.narration.let { if (it.hasRunnableWork()) NarrationForegroundService.start(this) }
+    }
+
+    override fun onPause() {
+        resumed = false
+        visibleImports?.appVisible = false
+        super.onPause()
     }
 
     /**

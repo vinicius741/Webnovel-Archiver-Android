@@ -3,6 +3,7 @@ package com.vinicius741.webnovelarchiver.source
 import com.vinicius741.webnovelarchiver.domain.model.Chapter
 import com.vinicius741.webnovelarchiver.domain.model.ChapterInfo
 import com.vinicius741.webnovelarchiver.domain.model.PublicationStatus
+import com.vinicius741.webnovelarchiver.domain.model.SavedChapterListPage
 import com.vinicius741.webnovelarchiver.domain.model.SourceMetricKind
 import com.vinicius741.webnovelarchiver.source.network.HttpNetworkException
 import com.vinicius741.webnovelarchiver.source.network.NetworkClient
@@ -11,6 +12,7 @@ import com.vinicius741.webnovelarchiver.source.network.SourceAccessBlockedExcept
 import com.vinicius741.webnovelarchiver.source.network.SourceChapterListIncompleteException
 import com.vinicius741.webnovelarchiver.sync.StorySyncPlanning
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withContext
 import okhttp3.Interceptor
 import okhttp3.OkHttpClient
 import okhttp3.Protocol
@@ -534,6 +536,84 @@ class RanobesProviderTest {
         assertEquals(12L, ranobesCounter("12 ratings"))
         assertNull(ranobesCounter("chapters"))
         assertNull(ranobesCounter(null))
+    }
+
+    private class Saved(
+        initial: Map<Int, SavedChapterListPage> = emptyMap(),
+    ) {
+        val pages = initial.toMutableMap()
+        val progress = mutableListOf<Pair<Int, Int>>()
+        var discarded = false
+
+        fun checkpoint() =
+            ChapterListCheckpoint(
+                savedPages = pages.toMap(),
+                onSave = { pages[it.page] = it },
+                onPages = { read, count, _, _ -> progress += read to count },
+                onMetadata = {},
+                onDiscard = {
+                    discarded = true
+                    pages.clear()
+                },
+            )
+    }
+
+    @Test
+    fun anImportSavesEachPageAndResumesWithoutReadingThemAgain() =
+        runBlocking {
+            val first = Saved()
+            val site = fixtureSite()
+            val full = withContext(first.checkpoint()) { RanobesProvider.getChapterList(fixture("story"), STORY, network(site)) }
+            assertEquals(setOf(1, 2), first.pages.keys)
+            assertEquals(listOf(1 to 2, 2 to 2), first.progress)
+
+            // Interrupted after page 1: only page 2 is read again.
+            val resumedSite = fixtureSite()
+            val resumed = Saved(first.pages.filterKeys { it == 1 })
+            val chapters =
+                withContext(resumed.checkpoint()) { RanobesProvider.getChapterList(fixture("story"), STORY, network(resumedSite)) }
+            assertEquals(listOf("/chapters/24680/page/2/"), resumedSite.requests)
+            assertEquals(full, chapters)
+
+            // Every page saved: nothing is fetched.
+            val offline = Site { null }
+            val again =
+                withContext(Saved(first.pages).checkpoint()) { RanobesProvider.getChapterList(fixture("story"), STORY, network(offline)) }
+            assertTrue(offline.requests.isEmpty())
+            assertEquals(full, again)
+        }
+
+    @Test
+    fun aListThatGrewByAPageOrMoreSinceThePagesWereSavedIsReadAgain() {
+        val saved = Saved()
+        runBlocking { withContext(saved.checkpoint()) { RanobesProvider.getChapterList(fixture("story"), STORY, network(fixtureSite())) } }
+        // Page 1 was saved when the novel had 30 fewer chapters; page 2 is read now.
+        val older = saved.pages.getValue(1).let { it.copy(totalCount = it.totalCount - 30) }
+        val resumed = Saved(mapOf(1 to older))
+        assertThrows(SourceChapterListIncompleteException::class.java) {
+            runBlocking {
+                withContext(
+                    resumed.checkpoint(),
+                ) { RanobesProvider.getChapterList(fixture("story"), STORY, network(fixtureSite())) }
+            }
+        }
+        assertTrue("the next attempt starts afresh", resumed.discarded)
+    }
+
+    @Test
+    fun savedPagesThatNoLongerAddUpAreDiscardedForAFreshRead() {
+        val saved = Saved()
+        runBlocking { withContext(saved.checkpoint()) { RanobesProvider.getChapterList(fixture("story"), STORY, network(fixtureSite())) } }
+        val lost = saved.pages.getValue(2).let { it.copy(chapters = it.chapters.drop(1)) }
+        val short = Saved(saved.pages + (2 to lost))
+        assertThrows(SourceChapterListIncompleteException::class.java) {
+            runBlocking {
+                withContext(
+                    short.checkpoint(),
+                ) { RanobesProvider.getChapterList(fixture("story"), STORY, network(Site { null })) }
+            }
+        }
+        assertTrue(short.discarded)
     }
 
     companion object {

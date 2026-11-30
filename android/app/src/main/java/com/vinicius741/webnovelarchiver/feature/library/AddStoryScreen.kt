@@ -12,9 +12,7 @@ import androidx.core.widget.doAfterTextChanged
 import com.vinicius741.webnovelarchiver.R
 import com.vinicius741.webnovelarchiver.feature.browser.showBrowser
 import com.vinicius741.webnovelarchiver.feature.browser.sourcePickerRows
-import com.vinicius741.webnovelarchiver.feature.details.showDetails
 import com.vinicius741.webnovelarchiver.feature.narration.makeListRow
-import com.vinicius741.webnovelarchiver.feature.story.syncStory
 import com.vinicius741.webnovelarchiver.navigation.AppRoute
 import com.vinicius741.webnovelarchiver.navigation.ScreenHost
 import com.vinicius741.webnovelarchiver.ui.Btn
@@ -23,12 +21,10 @@ import com.vinicius741.webnovelarchiver.ui.ThemeManager
 import com.vinicius741.webnovelarchiver.ui.Type
 import com.vinicius741.webnovelarchiver.ui.bindWhileAttached
 import com.vinicius741.webnovelarchiver.ui.clipboardText
-import com.vinicius741.webnovelarchiver.ui.disableButton
 import com.vinicius741.webnovelarchiver.ui.dp
 import com.vinicius741.webnovelarchiver.ui.fullButton
 import com.vinicius741.webnovelarchiver.ui.makeButton
 import com.vinicius741.webnovelarchiver.ui.makeListGroup
-import com.vinicius741.webnovelarchiver.ui.makeSmallSpinner
 import com.vinicius741.webnovelarchiver.ui.makeText
 import com.vinicius741.webnovelarchiver.ui.makeTintedCard
 import com.vinicius741.webnovelarchiver.ui.ripple
@@ -41,9 +37,11 @@ import com.vinicius741.webnovelarchiver.ui.tintedIcon
 import com.vinicius741.webnovelarchiver.ui.toast
 
 /**
- * Add story: paste a URL (or browse a source) and fetch it into the chosen tab. The fetch stays on
- * this screen (the button flips to "Fetching...", a spinner and the status line appear). Built from
- * [AddStoryScreenModel]'s state; a new status or tab pick rebuilds the form, typing does not.
+ * Add story: paste a URL (or browse a source) and add it to the chosen tab. Each link becomes a
+ * background import (`StoryImports`) listed under the form with its progress, so a long chapter list
+ * can be watched, paused, verified and resumed, and the field is free for the next link at once.
+ * Built from [AddStoryScreenModel]'s state; a tab pick rebuilds the form, an import's progress
+ * rebuilds only the list of imports, and typing rebuilds nothing.
  */
 internal fun ScreenHost.showAddStory() {
     screen(
@@ -55,9 +53,14 @@ internal fun ScreenHost.showAddStory() {
         rerender = { showAddStory() }
         val model =
             screenModels.get(AppRoute.AddStory.stableKey) {
-                AddStoryScreenModel({ repository.tabs.get() }, { repository.getDisplayPreferences().libraryTabId })
+                AddStoryScreenModel(
+                    { repository.tabs.get() },
+                    { repository.getDisplayPreferences().libraryTabId },
+                    operations.imports.imports,
+                )
             }
         val state = model.refresh()
+        val importControls = StoryImportControls(this@showAddStory)
         addView(addStoryHero())
         addView(fieldLabel("Story URL"))
         val urlField = addStoryUrlField(state, model::setUrl)
@@ -67,28 +70,20 @@ internal fun ScreenHost.showAddStory() {
             addView(fieldLabel("Save to tab").apply { setPadding(paddingLeft, dp(Space.LG), paddingRight, paddingBottom) })
             addView(tabPickerField(state, model::chooseTab))
         }
-        val fetchButton =
-            fullButton(if (state.fetching) "Fetching..." else "Fetch story", Btn.FILLED, R.drawable.wna_download) {
-                // syncStory's first onStatus rebuilds the form with the button disabled.
-                syncStory(
-                    url.text.toString(),
-                    state.tabId,
-                    onStatus = model::fetchStatus,
-                    onDone = { story ->
-                        model.fetchFinished()
-                        // The finished form gives way to the story it added: Back from it goes to the Library.
-                        if (navigator.current == AppRoute.AddStory) navigator.replace(AppRoute.Details(story.id))
-                        showDetails(story.id)
-                    },
-                    onError = { error ->
-                        model.fetchFailed()
-                        toast(error.message ?: "Sync failed")
-                    },
-                )
+        fullButton("Fetch story", Btn.FILLED, R.drawable.wna_download) {
+            if (importControls.start(url.text.toString(), model.state.value.tabId)) {
+                model.importStarted()
+                url.setText("")
             }
-        if (state.fetching) disableButton(fetchButton)
-        // Spinner + live sync status rendered inline where the user tapped.
-        state.status?.let { addView(addStoryProgress(it)) }
+        }
+        // The imports in progress, rebound on their own as they advance (see the binding below).
+        val importsList =
+            LinearLayout(app).apply {
+                orientation = LinearLayout.VERTICAL
+                layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
+            }
+        addView(importsList)
+        importControls.bind(importsList, state.imports)
         // Each row opens a Custom Tab at the source's baseUrl (sign in, browse, in-tab Import).
         section("Or browse a source")
         addView(
@@ -109,13 +104,19 @@ internal fun ScreenHost.showAddStory() {
                         "EPUB, PDF, TXT, Markdown and HTML files",
                         leadIcon = R.drawable.wna_folder,
                         chevron = true,
-                    ) { if (!state.fetching) showLocalLibrary(this@showAddStory) },
+                    ) { showLocalLibrary(this@showAddStory) },
                 )
             },
         )
+        var boundImports = state.imports
         bindWhileAttached(scope, model.state) { next ->
-            val rebuild = next.status != state.status || next.tabId != state.tabId || next.tabs != state.tabs
-            if (rebuild && navigator.current == AppRoute.AddStory) showAddStory()
+            val rebuild = next.tabId != state.tabId || next.tabs != state.tabs
+            if (rebuild && navigator.current == AppRoute.AddStory) {
+                showAddStory()
+            } else if (next.imports != boundImports) {
+                boundImports = next.imports
+                importControls.bind(importsList, next.imports)
+            }
         }
     }
 }
@@ -168,7 +169,6 @@ private fun ScreenHost.addStoryUrlField(
     onChange: (String) -> Unit,
 ): Pair<View, EditText> {
     val colors = ThemeManager.colors
-    val fetching = state.fetching
     val input =
         EditText(app).apply {
             setText(state.url)
@@ -181,14 +181,12 @@ private fun ScreenHost.addStoryUrlField(
             textSize = FIELD_TEXT_SP
             setPadding(0, dp(Space.MD + 2), 0, dp(Space.MD + 2))
             contentDescription = "Story URL"
-            isEnabled = !fetching
             if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.Q) textCursorDrawable?.setTint(colors.primary)
             // Mirror typing into the model so a rebuild restores the exact text, not a blank field.
             doAfterTextChanged { onChange(it?.toString().orEmpty()) }
         }
     val paste =
         makeButton(app, "Paste", Btn.TEXT, R.drawable.wna_paste) {
-            if (fetching) return@makeButton
             val clip = clipboardText()?.trim()
             if (clip.isNullOrEmpty()) {
                 toast("Clipboard is empty")
@@ -215,7 +213,6 @@ private fun ScreenHost.tabPickerField(
     onPick: (String?) -> Unit,
 ): View {
     val colors = ThemeManager.colors
-    val enabled = !state.fetching
     val options = listOf<Pair<String?, String>>(null to "Unassigned") + state.tabs.map { it.id to it.name }
     val current = options.firstOrNull { it.first == state.tabId }?.second ?: "Unassigned"
     val row = fieldShell(R.drawable.wna_label)
@@ -233,19 +230,15 @@ private fun ScreenHost.tabPickerField(
         LinearLayout.LayoutParams(dp(FIELD_ICON_DP), dp(FIELD_ICON_DP)).apply { marginEnd = dp(Space.SM + 2) },
     )
     row.contentDescription = "Save to tab: $current"
-    row.isEnabled = enabled
-    row.isClickable = enabled
-    row.isFocusable = enabled
-    row.alpha = if (enabled) 1f else DISABLED_ALPHA
+    row.isClickable = true
+    row.isFocusable = true
     val radius = dp(FIELD_RADIUS_DP).toFloat()
     row.background = ripple(fieldBackground(false), radius, colors.onSurface)
-    if (enabled) {
-        row.setOnClickListener {
-            showStyledOptionsDialog(
-                "Save to tab",
-                options.map { (id, name) -> name to { onPick(id) } },
-            )
-        }
+    row.setOnClickListener {
+        showStyledOptionsDialog(
+            "Save to tab",
+            options.map { (id, name) -> name to { onPick(id) } },
+        )
     }
     return row
 }
@@ -271,27 +264,9 @@ private fun ScreenHost.fieldBackground(focused: Boolean) =
         dp(1),
     )
 
-private fun ScreenHost.addStoryProgress(message: String): LinearLayout =
-    LinearLayout(app).apply {
-        orientation = LinearLayout.HORIZONTAL
-        gravity = Gravity.CENTER_VERTICAL
-        setPadding(dp(Space.XS), dp(Space.MD), dp(Space.XS), 0)
-        layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
-        addView(makeSmallSpinner(app, PROGRESS_SPINNER_DP))
-        addView(
-            makeText(app, message, Type.BODY_MEDIUM, ThemeManager.colors.onSurface).apply {
-                maxLines = 2
-                ellipsize = TextUtils.TruncateAt.END
-                setPadding(dp(Space.SM + 2), 0, 0, 0)
-            },
-        )
-    }
-
 private const val HERO_ICON_BOX_DP = 52
 private const val FIELD_MIN_HEIGHT_DP = 52
 private const val FIELD_RADIUS_DP = 14
 private const val FIELD_ICON_DP = 22
 private const val FIELD_TEXT_SP = 15f
 private const val PASTE_HEIGHT_DP = 40
-private const val PROGRESS_SPINNER_DP = 20
-private const val DISABLED_ALPHA = 0.5f

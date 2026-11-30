@@ -1,5 +1,6 @@
 package com.vinicius741.webnovelarchiver.feature.library
 
+import com.vinicius741.webnovelarchiver.domain.model.StoryImport
 import com.vinicius741.webnovelarchiver.domain.model.Tab
 import com.vinicius741.webnovelarchiver.navigation.ScreenModel
 import kotlinx.coroutines.CoroutineScope
@@ -8,6 +9,7 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.launch
 
 internal data class AddStoryUiState(
     /** Tabs in display order. */
@@ -16,30 +18,33 @@ internal data class AddStoryUiState(
     val tabId: String?,
     /** The URL draft. */
     val url: String,
-    /** The running fetch's latest status, or null when no fetch runs. */
-    val status: String?,
-) {
-    val fetching: Boolean get() = status != null
-}
+    /** Imports not yet added, oldest first: running, waiting, paused, or stopped by a source check. */
+    val imports: List<StoryImport> = emptyList(),
+)
 
 /**
- * The Add Story form (`AppRoute.AddStory`): the URL draft, the "Save to tab" pick, and the status of
- * the fetch it started. It lives while Add Story is in the history, so a fold, a source browser
+ * The Add Story form (`AppRoute.AddStory`): the URL draft, the "Save to tab" pick, and the imports
+ * in progress, which run in the background ([com.vinicius741.webnovelarchiver.operations.StoryImports])
+ * and outlive this screen. It lives while Add Story is in the history, so a fold, a source browser
  * opened from it, or Back to it keeps the draft, and opening it anew starts empty.
  */
 internal class AddStoryScreenModel(
     private val tabs: () -> List<Tab>,
     /** The Library's saved tab, which new stories go to by default. */
     private val libraryTabId: () -> String?,
+    private val imports: StateFlow<List<StoryImport>> = MutableStateFlow(emptyList()),
     scope: CoroutineScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate),
 ) : ScreenModel(scope) {
     private var url = ""
     private var tabId: String? = null
     private var tabChosen = false
-    private var status: String? = null
     private val mutableState = MutableStateFlow(compute())
 
     val state: StateFlow<AddStoryUiState> = mutableState.asStateFlow()
+
+    init {
+        scope.launch { imports.collect { refresh() } }
+    }
 
     /** Recomputes the state (the tabs may have changed) and returns it. */
     fun refresh(): AddStoryUiState = compute().also { mutableState.value = it }
@@ -55,20 +60,8 @@ internal class AddStoryScreenModel(
         refresh()
     }
 
-    /** The fetch reported progress; a non-null status means it runs. */
-    fun fetchStatus(message: String) {
-        status = message
-        refresh()
-    }
-
-    fun fetchFailed() {
-        status = null
-        refresh()
-    }
-
-    /** The story was added: the form is done, so Back to it (when another screen covered it) starts empty. */
-    fun fetchFinished() {
-        status = null
+    /** The draft became an import: the field is free for the next link. */
+    fun importStarted() {
         url = ""
         refresh()
     }
@@ -80,6 +73,6 @@ internal class AddStoryScreenModel(
             val current = libraryTabId()
             tabId = tabs.firstOrNull { it.id == current }?.id ?: tabs.firstOrNull()?.id
         }
-        return AddStoryUiState(tabs, tabId, url, status)
+        return AddStoryUiState(tabs, tabId, url, imports.value)
     }
 }

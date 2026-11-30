@@ -23,6 +23,7 @@ import com.vinicius741.webnovelarchiver.data.repository.AppRepository
 import com.vinicius741.webnovelarchiver.data.storage.AppStorage
 import com.vinicius741.webnovelarchiver.data.storage.ChapterEvidenceStore
 import com.vinicius741.webnovelarchiver.data.storage.StoredChapterCompaction
+import com.vinicius741.webnovelarchiver.data.storage.StoryImportStore
 import com.vinicius741.webnovelarchiver.domain.metrics.PatreonCreatorPlanning
 import com.vinicius741.webnovelarchiver.download.DownloadRequestPacer
 import com.vinicius741.webnovelarchiver.epub.EpubEngine
@@ -31,6 +32,10 @@ import com.vinicius741.webnovelarchiver.narration.NarrationCoordinator
 import com.vinicius741.webnovelarchiver.narration.NarrationForegroundService
 import com.vinicius741.webnovelarchiver.operations.AppListenStartData
 import com.vinicius741.webnovelarchiver.operations.ListenStarts
+import com.vinicius741.webnovelarchiver.operations.ManualStorySync
+import com.vinicius741.webnovelarchiver.operations.StoryImportForegroundService
+import com.vinicius741.webnovelarchiver.operations.StoryImports
+import com.vinicius741.webnovelarchiver.operations.postStoryImportOutcome
 import com.vinicius741.webnovelarchiver.source.SourceRegistry
 import com.vinicius741.webnovelarchiver.source.local.AndroidPdfPages
 import com.vinicius741.webnovelarchiver.source.local.LOCAL_OCR_DIR
@@ -42,6 +47,7 @@ import com.vinicius741.webnovelarchiver.source.network.NetworkClient
 import com.vinicius741.webnovelarchiver.source.network.SourceReliabilityCoordinator
 import com.vinicius741.webnovelarchiver.source.network.SourceReliabilityStore
 import com.vinicius741.webnovelarchiver.sync.StorySyncEngine
+import com.vinicius741.webnovelarchiver.sync.StorySyncMode
 import com.vinicius741.webnovelarchiver.sync.storyChapterKey
 import com.vinicius741.webnovelarchiver.tts.TtsEngine
 import com.vinicius741.webnovelarchiver.tts.kokoro.BuiltInEngines
@@ -281,6 +287,23 @@ class AppContainer internal constructor(
             narration = narration,
         )
 
+    /**
+     * Imports from Add story: process-scoped and persisted beside the library root, so a long
+     * chapter-list read outlives the screen and the process and resumes from its last saved page.
+     */
+    val storyImports: StoryImports =
+        StoryImports(
+            scope = applicationScope,
+            store = StoryImportStore(File(appContext.filesDir, STORY_IMPORTS_DIR)),
+            run = { url, tabId, sourceId, progress ->
+                ManualStorySync(repository, syncEngine).run(url, tabId, StorySyncMode.Default, sourceId, progress)
+            },
+            nowMillis = time::nowMillis,
+            sleep = time::sleep,
+            onActive = { StoryImportForegroundService.start(appContext) },
+            onAway = { event -> appContext.postStoryImportOutcome(event) },
+        )
+
     /** Every "listen" request: plays generated audio, or queues the chapter and plays it once ready. */
     val listenStarts: ListenStarts = ListenStarts(AppListenStartData(narration, ttsEngine, repository))
 
@@ -304,6 +327,10 @@ class AppContainer internal constructor(
         narration.init(repositoryStartup::awaitReady)
         applicationScope.launch { appUpdates.restoreCachedRelease() }
         applicationScope.launch { compactStoredChapters() }
+        applicationScope.launch {
+            repositoryStartup.awaitReady()
+            storyImports.load()
+        }
     }
 
     /** Once per library, after startup settles: drops source markup noise from chapters saved before it was stripped. */
@@ -330,5 +357,8 @@ class AppContainer internal constructor(
 
         /** Keeps the compaction's file writes out of the first screens and the startup work. */
         const val CHAPTER_COMPACTION_DELAY_MS = 30_000L
+
+        /** Under filesDir, beside the library root: imports are not library data. */
+        const val STORY_IMPORTS_DIR = "story_imports"
     }
 }

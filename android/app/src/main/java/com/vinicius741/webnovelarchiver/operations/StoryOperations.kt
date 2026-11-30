@@ -47,6 +47,12 @@ class StoryOperations {
     /** Story id to the sync's latest status line, while Updates syncs that novel. */
     val updatesSyncs: StateFlow<Map<String, String>> = updatesState.asStateFlow()
 
+    /**
+     * The background imports from Add story. They are process-wide (the container owns them); the
+     * activity hands them over once the container is built, before any screen renders.
+     */
+    lateinit var imports: StoryImports
+
     /** The running content operation on [storyId], if any. */
     fun contentFor(storyId: String): StoryOperationState? = content.value?.takeIf { it.storyId == storyId }
 

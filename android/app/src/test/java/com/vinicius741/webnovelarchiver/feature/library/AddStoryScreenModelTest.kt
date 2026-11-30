@@ -1,10 +1,12 @@
 package com.vinicius741.webnovelarchiver.feature.library
 
+import com.vinicius741.webnovelarchiver.domain.model.StoryImport
 import com.vinicius741.webnovelarchiver.domain.model.Tab
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.flow.MutableStateFlow
 import org.junit.Assert.assertEquals
-import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -13,7 +15,7 @@ class AddStoryScreenModelTest {
     private var tabs = listOf(Tab(id = "b", name = "Later", order = 1), Tab(id = "a", name = "First", order = 0))
     private var libraryTab: String? = "b"
 
-    private fun model() = AddStoryScreenModel({ tabs }, { libraryTab }, CoroutineScope(Job()))
+    private fun model() = AddStoryScreenModel({ tabs }, { libraryTab }, scope = CoroutineScope(Job()))
 
     @Test
     fun newStoriesGoToTheLibrarysTabElseTheFirstTabUntilOneIsPicked() {
@@ -37,32 +39,27 @@ class AddStoryScreenModelTest {
     }
 
     @Test
-    fun theDraftAndTheFetchStatusSurviveRenders() {
+    fun theDraftSurvivesRendersAndStartingAnImportClearsIt() {
         val model = model()
         model.setUrl("https://www.royalroad.com/fiction/1")
-        assertFalse(model.state.value.fetching)
+        assertEquals("https://www.royalroad.com/fiction/1", model.refresh().url)
 
-        model.fetchStatus("Starting...")
-        model.fetchStatus("Fetching chapters")
-        val fetching = model.refresh()
-        assertTrue(fetching.fetching)
-        assertEquals("Fetching chapters", fetching.status)
-        assertEquals("https://www.royalroad.com/fiction/1", fetching.url)
-
-        model.fetchFailed()
-        assertFalse(model.state.value.fetching)
-        assertEquals("the draft stays for another try", "https://www.royalroad.com/fiction/1", model.state.value.url)
+        model.importStarted()
+        assertEquals("the field is free for the next link", "", model.state.value.url)
     }
 
     @Test
-    fun aFinishedFetchLeavesAnEmptyFormBehind() {
-        val model = model()
-        model.setUrl("https://www.royalroad.com/fiction/1")
-        model.fetchStatus("Saving story")
+    fun theImportsInProgressFollowTheBackgroundList() {
+        val imports = MutableStateFlow(emptyList<StoryImport>())
+        val model = AddStoryScreenModel({ tabs }, { libraryTab }, imports, CoroutineScope(Dispatchers.Unconfined))
+        assertTrue(
+            model.state.value.imports
+                .isEmpty(),
+        )
 
-        model.fetchFinished()
-        assertFalse("Back to the form, when another screen covered it, must not show a fetch that ended", model.state.value.fetching)
-        assertEquals("", model.state.value.url)
+        val running = StoryImport(id = "ranobes_1", url = "u", sourceId = "ranobes", sourceName = "Ranobes")
+        imports.value = listOf(running)
+        assertEquals(listOf(running), model.state.value.imports)
     }
 
     @Test
