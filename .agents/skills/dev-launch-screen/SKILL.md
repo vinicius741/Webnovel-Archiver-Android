@@ -1,9 +1,20 @@
-# Skill: dev-launch-screen
-
 ---
 name: dev-launch-screen
-description: Cold-starts the Webnovel-Archiver-Android debug app directly onto a chosen screen (reader, queue/download-manager, settings, details, add-story, library) on the webnovel_api36 emulator via the debug-only `dev_start_screen` intent extra — skipping all manual UI navigation. THIS IS THE CANONICAL WAY TO REACH ANY SCREEN ON THE EMULATOR FOR AGENT QA. It also lists and filters the novels installed on the emulator and opens the app directly onto a SPECIFIC novel (its details) or a SPECIFIC chapter inside that novel (the reader), instead of always landing on the first library entry. USE THIS instead of `android_launch_app` or a bare `am start -n …/MainActivity` whenever you are about to (re)launch the debug app on the emulator to verify, check, QA, screenshot, or exercise a feature — i.e. the post-build/post-install launch step is the exact trigger point. If your plan is "install the APK, launch the app, then tap through to <screen>", invoke this skill and pass the screen token instead; do not tap through the UI to reach a screen you could have cold-started onto. Trigger phrases include "build and check the reader", "install and verify settings", "screenshot the queue after rebuilding", "launch into reader", "open on settings", "QA the reader", "verify on the emulator/device", "exercise the flow", any "test <feature> on the emulator" where the feature lives on a reachable screen, AND the novel-specific ones: "list the novels on the emulator", "which novels are installed", "open novel <X>", "open on a specific story/novel", "open chapter <N> of <novel>", "open the reader on <novel> chapter <N>". Do NOT trigger for legacy React Native work, the release/phone variant (debug-only, no-op in release), a pure build with no emulator QA, or a launch with no specific destination.
+description: >
+  Cold-starts the Webnovel-Archiver-Android debug app on the webnovel_api36 emulator
+  directly onto a chosen screen (reader, details, library, updates, queue, settings,
+  trends, AI tab, add story and more) with the debug-only `dev_start_screen` intent
+  extra, and lists/filters the installed novels to open a specific novel or chapter
+  (`scripts/dev_library.sh`). This is the canonical way to reach a screen for agent QA:
+  use it at the launch step after any build/install instead of a bare `am start` and
+  tapping through the UI. Trigger phrases: "build and check the reader", "verify on the
+  emulator", "launch into settings", "open chapter N of <novel>", "which novels are
+  installed", "test <feature> on the emulator". Do NOT use for a pure build with no
+  emulator check, release/phone builds (the extra is debug-only), or a full multi-screen
+  QA pass (use emulator-qa).
 ---
+
+# Skill: dev-launch-screen
 
 ## What this skill does
 
@@ -81,38 +92,49 @@ scripts/dev_library.sh open 5 --chapter 1 --rebuild
 
 ## Available screens
 
-| Token          | Lands on            | Needs library data? |
-|----------------|---------------------|---------------------|
-| `library`      | Library (home)      | no                  |
-| `updates`      | Updates (release forecasts) | no          |
-| `queue`        | Download manager    | no                  |
-| `settings`     | Settings            | no                  |
-| `aisettings`   | AI Settings         | no                  |
-| `appupdate`    | App Updates         | no                  |
-| `addstory`     | Add Story           | no                  |
-| `reader`       | Chapter reader      | yes (story+chapter) |
-| `details`      | Story details       | yes (story)         |
-| `trends`       | Story Trends charts | yes (story)         |
+| Token        | Lands on                                  | Needs library data? |
+|--------------|-------------------------------------------|---------------------|
+| `library`    | Library (home)                            | no                  |
+| `updates`    | Updates (release forecasts)               | no                  |
+| `trending`   | Trending                                  | no                  |
+| `queue`      | Downloads (the global queue)              | no                  |
+| `settings`   | Settings hub                              | no                  |
+| `aisettings` | AI settings                               | no                  |
+| `cleanup`    | Text cleanup rules                        | no                  |
+| `patreon`    | Patreon account                           | no                  |
+| `appupdate`  | App updates                               | no                  |
+| `addstory`   | Add story                                 | no                  |
+| `local`      | Local library (folder import)             | no                  |
+| `details`    | Story page, Overview tab                  | yes (story)         |
+| `trends`     | Story page, Trends tab                    | yes (story)         |
+| `aicontrols` | Story page, AI tab                        | yes (story)         |
+| `reader`     | Chapter reader                            | yes (story+chapter) |
 
-`reader`, `details`, and `trends` auto-pick the first story in the persisted library (and the first chapter for `reader`) unless you pass `dev_start_story` / `dev_start_chapter` — which `dev_library.sh open` does for you. If the emulator's library is empty (or the ids don't resolve), they fall back to the normal library start rather than rendering a blank screen — so add a story first if you need to test the reader/details.
+The source of truth is `DevLaunchPlanning.DevStartScreen` in `app/src/main/java/com/vinicius741/webnovelarchiver/app/DevLaunchPlanning.kt`; update this table when a token is added.
+
+`reader`, `details`, `trends`, and `aicontrols` auto-pick the first story in the persisted library (and the first chapter for `reader`) unless you pass `dev_start_story` / `dev_start_chapter` — which `dev_library.sh open` does for you. If the emulator's library is empty (or the ids don't resolve), they fall back to the normal library start rather than rendering a blank screen — so add a story first if you need to test the reader/details.
 
 ## Which token for the feature I'm verifying?
 
 A quick lookup so you don't have to reason about where a change surfaces:
 
-| Feature / area you changed                                        | Token      |
-|-------------------------------------------------------------------|------------|
-| TTS playback, reader transport bar, in-reader controls, highlight | `reader`   |
-| Reading/typography (font, theme, cleanup)                         | `reader`   |
-| Library list, story cards, filters/sort, progress                 | `library`  |
-| Updates: release forecasts, per-novel and "Sync all" sync         | `updates`  |
-| Story details (download banner, EPUB actions, per-story)          | `details`  |
-| Trends charts and filters (score/Patreon/engagement history)      | `trends`   |
-| Download manager / queue screen                                   | `queue`    |
-| Settings (TTS voice, chunk size, theme, text-cleanup rules)       | `settings` |
-| AI settings (OpenRouter API key, description model)               | `aisettings` |
-| App Updates (release check, download/install)                     | `appupdate` |
-| Add-story flow                                                    | `addstory` |
+| Feature / area you changed                                        | Token        |
+|-------------------------------------------------------------------|--------------|
+| Reader, read-along, docked player, reader settings sheet          | `reader`     |
+| Library list, story cards, Sort & filter, tabs, Select            | `library`    |
+| Updates: release forecasts, per-novel and "Sync all" sync         | `updates`    |
+| Trending ranking and its sheet                                    | `trending`   |
+| Story page Overview, Chapters tab, chapter audio, phone card      | `details`    |
+| Trends charts and filters (score/Patreon/engagement history)      | `trends`     |
+| AI tab: covers, descriptions, characters                          | `aicontrols` |
+| Downloads screen (global queue)                                   | `queue`      |
+| Settings hub and its pages (Listening, Downloads, Data & backup)  | `settings`   |
+| AI settings (OpenRouter key, models)                              | `aisettings` |
+| Text cleanup rules                                                | `cleanup`    |
+| Patreon sign-in guide                                             | `patreon`    |
+| App updates (release check, download)                             | `appupdate`  |
+| Add story flow                                                    | `addstory`   |
+| Local folder import                                               | `local`      |
 
 Not sure which screen a change affects? Open the changed file's `feature/<x>/` directory — the directory name maps to the token.
 
@@ -194,7 +216,7 @@ ACTIVITY=com.vinicius741.webnovelarchiver.app.MainActivity
 
 adb -s "$SERIAL" shell am force-stop "$PKG"
 adb -s "$SERIAL" shell am start -n "$PKG/$ACTIVITY" --es dev_start_screen reader
-# other tokens: queue, settings, details, addstory, library, updates
+# other tokens: see the table above
 # then settle (see table above) before screenshot / interaction
 ```
 

@@ -111,6 +111,26 @@ Work through these in order. Read the log after each attempt.
    forces cold boot (`fastboot.forceColdBoot=yes`). Add `-no-snapshot-load` only for a one-off
    test.
 
+## Setting up the AVD on a new machine
+
+Only when `webnovel_api36` does not exist on this computer at all (`avdmanager list avd`).
+Never use this to "fix" an existing AVD: that would discard the debug library.
+
+```bash
+# Image ABI: arm64-v8a on Apple Silicon, x86_64 on the Linux host
+IMG="system-images;android-36;google_apis;arm64-v8a"
+yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "emulator" "$IMG"
+printf 'no\n' | "$ANDROID_HOME/cmdline-tools/latest/bin/avdmanager" create avd \
+  -n webnovel_api36 -k "$IMG" -d pixel_9_pro_fold
+python3 scripts/emulator/configure_fold7.py      # Fold7 profile; backs up config.ini
+scripts/emulator/start_emulator.sh
+python3 scripts/emulator/initialize_fold7.py     # after first boot; see docs/qa/dev-launch.md
+```
+
+Verify `adb -s emulator-5554 shell dumpsys device_state` reports `CLOSED` or `OPENED`, not
+`DEFAULT`. On macOS the SDK usually lives under `/opt/homebrew/share/android-commandlinetools`
+when `ANDROID_HOME` is unset.
+
 ## Never
 
 - `-wipe-data`, `pm clear`, deleting `userdata-qemu.img*`, or recreating the AVD. The user's

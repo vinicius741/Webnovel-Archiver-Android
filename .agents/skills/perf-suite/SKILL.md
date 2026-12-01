@@ -93,4 +93,5 @@ read numbers.
   `build_*_ms` metrics for app-internal cost.
 - Multiple emulators running → pass `--serial emulator-XXXX` or set `EMULATOR_SERIAL`.
 - If the emulator network wedges mid-run (hangs past timeouts), force-stop the app and retry
-  once before concluding a failure — see memory note on emulator network wedge.
+  once before concluding a failure. If it wedges again, restart the emulator
+  (`adb -s "$SERIAL" emu kill`, then `scripts/emulator/start_emulator.sh`) and report it.

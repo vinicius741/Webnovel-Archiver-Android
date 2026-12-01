@@ -56,5 +56,6 @@ coverage/
 .zcode/plans/
 
 # Local-only agent/tool state and one-off scratch
-/.claude/
+/.claude/*
+!/.claude/skills
 /tmp/

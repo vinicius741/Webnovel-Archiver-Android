@@ -5,11 +5,11 @@
 - Active development targets the native Kotlin app under `android/`.
 - Follow any more-specific `AGENTS.md` found below this directory. Instructions closest to the files being changed take precedence.
 - Product architecture, package map, build/validation commands, and emulator workflows live in `android/AGENTS.md`.
-- Repo agent skills live under `.agents/skills/` (`build-and-install-apk`, `dev-launch-screen`, `emulator-qa`, `emulator-recovery`, `multi-model-review`, `perf-suite`, `restore-library-backup`). Prefer those skills over re-deriving build/install/QA/review steps.
+- Repo agent skills live under `.agents/skills/` (`build-and-install-apk`, `dev-launch-screen`, `emulator-qa`, `emulator-recovery`, `multi-model-review`, `perf-suite`, `restore-library-backup`, `typesafe-ai`). `.claude/skills` is a symlink to the same folder, so Claude Code and Codex load the same skills. Prefer those skills over re-deriving build/install/QA/review steps. Edit skills in `.agents/skills/` only.
 
-## Prompt Input via Text-to-Speech
+## Dictated Prompts
 
-- The user frequently dictates prompts through a text-to-speech model, so messages may contain transcription artifacts — misrecognized words, odd casing, or extra letters (e.g. "AI" transcribed as "AIA").
+- The user frequently dictates prompts through a speech-to-text model, so messages may contain transcription artifacts — misrecognized words, odd casing, or extra letters (e.g. "AI" transcribed as "AIA").
 - Treat such glitches as transcription noise, not intentional. When a word, identifier, or name in a prompt doesn't quite parse, infer the most likely intended term from context before acting or asking.
 
 ## Git Workflow
@@ -26,20 +26,10 @@
 - Use unqualified `adb devices -l` only to discover targets. For every device-targeting ADB operation, resolve a healthy serial whose name starts with `emulator-` and pass it with `adb -s "$EMULATOR_SERIAL" ...`.
 - Never run an unqualified device-targeting `adb` command. If no emulator is available, start it with `scripts/emulator/start_emulator.sh` (see the `emulator-recovery` skill). If multiple emulators are running and no serial was explicitly selected, stop and report.
 
-### T3 Device panel sessions: always release the emulator
+### T3 Device panel sessions
 
-> **Mandatory.** Every thread shares one emulator. If a thread opens it with `device_open` and never releases it, every other thread gets `DEVICE_IN_USE` until the user steps in. This blocked QA on 2026-11-06 and again on 2026-11-07.
-
-- A `device_open` session holds an exclusive claim on the emulator. Ending the turn, settling the thread, or killing the emulator does not release it. It stays until that thread calls `device_close` or the idle timeout below expires.
-- Release it before your final reply in every turn that called `device_open`, whether the work succeeded, failed, or was aborted. Keep it only if the user asked to keep watching the device.
-- To release it:
-  1. Call `device_close` with the **exact `device.id` and `hostId` that `device_open` returned**, without `shutdown`. Once the emulator is booted, that id is the serial `emulator-5554`. `webnovel_api36` is the id only while the emulator is stopped.
-  2. Call `device_list` and check that `open` is empty. `device_close` returns `{}` even when the id matched nothing and nothing was released. On 2026-11-07 a QA thread opened `emulator-5554`, closed `webnovel_api36`, got `{}`, and left the claim held. If `open` still lists a device, close it using the id shown there.
-  3. Only after that, stop the emulator if needed (`adb -s emulator-5554 emu kill`).
-- Never silence `agent-device` output (`>/dev/null 2>&1` and similar), especially for `open`. If `open` returns `DEVICE_IN_USE`, stop driving the device. Your other commands still reach the emulator even though `open` failed, so two threads would end up driving the same device.
-- User preference: when another thread holds an idle emulator session, release the stale claim without requiring the user to intervene, when the runtime permits it. Do not interrupt an active session.
-- On `DEVICE_IN_USE`, report the holding session named in the error. The user can free it from the owning thread's Device panel (`…` menu → Power off device; closing the panel alone does not free it). Then restart the emulator with `scripts/emulator/start_emulator.sh`. Upstream: pingdotgg/t3code#17470 and #31303.
-- Idle-timeout backstop: `~/.t3/service.env` sets `AGENT_DEVICE_SESSION_IDLE_TIMEOUT_MS=3600000`, which the T3 service passes to the agent-device daemon. agent-device then drops an emulator claim after 1 hour with no device commands. A dropped session's next command fails with `SESSION_NOT_FOUND` (`SESSION_IDLE_EXPIRED`); call `device_open` again. This is a safety net, not a substitute for `device_close`. A change to the value takes effect only after `systemctl --user restart t3code.service`, which also stops running threads.
+- Every thread shares one emulator, and a `device_open` claim is exclusive until released. Before your final reply in any turn that called `device_open`, release it with `device_close` using the exact `device.id` and `hostId` it returned (`emulator-5554` once booted), then confirm `device_list` shows `open` empty. Never silence `agent-device` output, and stop driving the device on `DEVICE_IN_USE`.
+- The full procedure, including stale claims and the idle-timeout backstop, is in the `emulator-qa` skill ("T3 Device panel sessions"). Read it before calling `device_open`.
 
 ### Build variant per target
 

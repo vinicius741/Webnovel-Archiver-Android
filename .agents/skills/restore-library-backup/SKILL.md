@@ -1,14 +1,15 @@
-# Skill: restore-library-backup
-
 ---
 name: restore-library-backup
 description: Replaces the debug app's ENTIRE library on the webnovel_api36 emulator from a backup — no SAF picker, no app UI, all via `adb run-as`. Handles BOTH formats: `webnovel_backup_*.json` (metadata-only; host-side conversion + seed) and `webnovel_full_backup_*.zip` (complete: chapters, settings, metrics; restored through the app's own production pipeline via the debug-only `dev_restore_full_backup` launch extra). Use whenever the user mentions replacing/restoring/importing a backup onto the emulator or simulator, swapping the test novels for their real library, seeding the debug app from a backup file, or handing over any `webnovel_backup_*.json` / `webnovel_full_backup_*.zip` to install. Trigger phrases include "replace the app backup", "import this backup into the simulator", "load my library onto the emulator", "install the full backup", "swap the test novels for my real ones". This is the REPLACE path; it does NOT cover ANY physical-phone use — see "When not to use this skill".
 ---
 
+# Skill: restore-library-backup
+
+
 ## What this skill does
 
 The app's in-app backup is full ZIPs only (Settings → Data & backup → Restore backup,
-through the system file picker); JSON import was removed from the app in November 2026. This skill replaces the emulator's library wholesale, in one of two ways
+through the system file picker); the app has no JSON import, so older `webnovel_backup_*.json` files can only be seeded with workflow A below. This skill replaces the emulator's library wholesale, in one of two ways
 depending on the file the user hands over:
 
 - **`webnovel_backup_*.json`** (metadata-only) — convert on the host and write the
@@ -54,7 +55,7 @@ Both workflows REPLACE the emulator's current library wholesale (workflow A wipe
 data root first; workflow B's restore swaps a new root into place). Workflow A also
 resets app settings to defaults; workflow B overwrites them with the backup's. Either
 way the previous emulator library is gone — normally disposable test data, but if there
-is any doubt, export the current library first (Settings → Data & Backup → Export) or
+is any doubt, create a full backup of the current library first (Settings → Data & backup → Create) or
 ask the user before proceeding. A failed workflow-B restore rolls back and leaves the
 live library untouched.
 
@@ -241,12 +242,12 @@ line and the unchanged report say so explicitly.
   chapter text or EPUBs. Reading requires re-downloading from sources (Sync Chapters /
   Download All), same as any backup restore onto a fresh install.
 - **Preserved:** tabs, dateAdded ordering, reading positions (lastReadChapterId),
-  scores, tags, Patreon stats, archived copies, epub configs.
-- **Reset to defaults:** theme, TTS voice/settings, text-cleanup rules, download queue,
-  follow-updates selection (none of these live in a JSON backup).
+  scores, tags, Patreon stats, epub configs. Legacy archived snapshot stories in an old
+  backup are folded into their live story at startup (`LegacyArchiveFold`).
+- **Reset to defaults:** theme, TTS voice/settings, text-cleanup rules, download queue
+  (none of these live in a JSON backup).
 
 **Full backup ZIP (workflow B):** everything above is preserved AND chapters are
 readable offline immediately (downloaded flags + chapter files restored), plus app
-settings (theme, TTS voice, text-cleanup rules), per-novel trend metrics, and the
-follow-updates selection. EPUBs are not carried (the export drops epub artifacts), so
+settings (theme, TTS voice, text-cleanup rules) and per-novel trend metrics. EPUBs are not carried (the export drops epub artifacts), so
 generated EPUBs need regenerating.

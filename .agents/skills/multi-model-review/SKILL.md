@@ -1,19 +1,17 @@
 ---
 name: multi-model-review
 description: >
-  Independent two-reviewer code review of the current uncommitted changes (or a
-  named diff/commit range) in Webnovel-Archiver-Android: dispatch read-only
-  reviewers on two different model families through T3 `delegate_task` — GLM
-  (Z.ai provider, glm-5.3, effort max) and GPT-6.1 Sol (ChatGPT provider,
-  reasoningEffort high) — then verify every finding against the code yourself,
-  fix the valid ones, run the validation android/AGENTS.md prescribes, and report
-  a per-reviewer verdict table. USE THIS when the user asks for a "multi-model
-  review", "cross-model review", "have GLM and Sol review this", "get a second
-  opinion from other models", "review with two models", or runs
-  /multi-model-review. Do NOT use for a single-model or self review (use
-  /code-review), for reviewing a GitHub PR's comments, or as permission to
-  commit or push — committing is a separate step the user must request in the
-  current message.
+  Independent two-reviewer code review of a change in Webnovel-Archiver-Android (the
+  current uncommitted changes, a commit range, or a PR branch): dispatch read-only
+  reviewers on two different model families — by default Claude Fable 5.2 and
+  Gemini 4 Neon, or whichever models the user names — then verify every finding
+  against the code yourself, fix the valid ones, run the validation android/AGENTS.md
+  prescribes, and report a per-reviewer verdict table. USE THIS when the user asks
+  for a "multi-model review", "cross-model review", "ask Fable and Gemini to review
+  this", "get a second opinion from other models", "review with two models", or
+  runs /multi-model-review. Do NOT use for a single-model or self review (use
+  /code-review), or as permission to commit or push — committing is a separate
+  step the user must request in the current message.
 ---
 
 # Skill: multi-model-review
@@ -37,18 +35,23 @@ job is to brief them well, then act as the skeptical judge. Reviewer output is
 
 ## Reviewer roster
 
+Default reviewers (what the user has been asking for since November 2026):
+
 | Reviewer | `providerInstanceId` | `model` | `options` |
 |----------|----------------------|---------|-----------|
-| GLM | `claudeAgent_zai` | `glm-5.3` | `{ "effort": "max" }` |
-| Sol | `codex_cc8f9fad-2ed1-4ce0-9909-8c3e49007e07` | `gpt-6.1-sol` | `{ "reasoningEffort": "high" }` |
+| Fable | `claudeAgent` | `claude-fable-5-2` | none (default effort) |
+| Gemini Neon | `antigravity` | `gemini-4-neon` | `{ "thought_level": "high" }` |
 
-- The option names differ: Z.ai uses `effort`, the ChatGPT provider uses
-  `reasoningEffort`. Sol defaults to `low`, so always pass `high` explicitly.
-- The user wants Sol at **high**, never `max`/`xhigh`/`ultra`.
-- The user originally asked for "GLM 5.1"; the catalog offers `glm-5.3` and
-  `glm-5.3-flash`. Default to `glm-5.3`. If the user names a model or effort
-  that the catalog does not list, **say so and ask** — never silently
-  substitute a different model.
+- **The user's words win.** If they name other reviewers ("GLM and Sol", "Opus and
+  Neon"), use those. Find each model in `orchestrator_capabilities` and use the
+  option name that provider lists (`effort` for Claude and Z.ai, `reasoningEffort`
+  for ChatGPT, `thought_level` for Antigravity). Use the provider's default effort
+  unless the user names one.
+- Model ids change. If a requested or default model is missing from the catalog,
+  **say so and ask**; never silently substitute a different model or provider.
+- From a Claude thread, Fable can run as a native subagent (`Agent` with
+  `model: "fable"`) instead of `delegate_task`; either is fine. Use `delegate_task`
+  for every other provider.
 
 ## Pipeline
 
@@ -56,11 +59,11 @@ job is to brief them well, then act as the skeptical judge. Reviewer output is
 
 Load T3 tools with ToolSearch if they are deferred
 (`select:mcp__t3-code__orchestrator_capabilities,mcp__t3-code__delegate_task`).
-Call `orchestrator_capabilities` once before the first `delegate_task`, using
-`search: "glm"` and `search: "gpt-6.1-sol"` (the short list hides models).
-Check that both providers have `canRunChildTask: true` and that the model ids
-and option values in the roster still appear. If either is missing or disabled,
-report that and ask; do not fall back to native subagents or another provider.
+Call `orchestrator_capabilities` once before the first `delegate_task`, with
+`search` for each reviewer's model (the short list hides models). Check that each
+provider has `canRunChildTask: true` and that the model ids and option values in
+the roster still appear. If any is missing or disabled, report that and ask; do not
+fall back to native subagents or another provider.
 
 ### 2. Scope the change
 
@@ -77,30 +80,26 @@ Decide which files are in scope (see Hard rules about mixed worktrees). Write a
 
 ### 3. Dispatch both reviewers
 
-Send both `delegate_task` calls in the **same** response, with the same brief:
+Send both reviewer calls in the **same** response, with the same brief:
 
 ```jsonc
-// GLM
+// Fable
 {
-  "title": "GLM review: <short change name>",
+  "title": "Fable review: <short change name>",
   "role": "review",
   "mode": "async",
-  "target": {
-    "providerInstanceId": "claudeAgent_zai",
-    "model": "glm-5.3",
-    "options": { "effort": "max" }
-  },
+  "target": { "providerInstanceId": "claudeAgent", "model": "claude-fable-5-2" },
   "task": "<brief from the template below>"
 }
-// Sol
+// Gemini Neon
 {
-  "title": "Sol review: <short change name>",
+  "title": "Gemini Neon review: <short change name>",
   "role": "review",
   "mode": "async",
   "target": {
-    "providerInstanceId": "codex_cc8f9fad-2ed1-4ce0-9909-8c3e49007e07",
-    "model": "gpt-6.1-sol",
-    "options": { "reasoningEffort": "high" }
+    "providerInstanceId": "antigravity",
+    "model": "gemini-4-neon",
+    "options": { "thought_level": "high" }
   },
   "task": "<brief from the template below>"
 }
@@ -109,6 +108,9 @@ Send both `delegate_task` calls in the **same** response, with the same brief:
 - Leave `isolation` at the default (`shared`). Both reviewers read the same
   checkout at once, which is safe because neither writes. A `worktree` would
   **drop the uncommitted changes** under review.
+- For a PR, review its branch: if the PR already has a T3 worktree, point the
+  brief at that path; otherwise tell the reviewers to read `gh pr diff <n>` and
+  `gh pr view <n>`, and never check the branch out in the shared checkout.
 - Keep the returned `taskId`s. Tell the user in one line that both reviews are
   running, then **end your turn**. Completion notifications re-invoke you. Do
   not poll (`task_status`, sleep loops, Monitor, ScheduleWakeup).
@@ -249,8 +251,9 @@ files outside the change's scope.
   has no context and will review the wrong files or the unrelated work.
 - `isolation: "worktree"` for a review of uncommitted changes, which gives an
   empty diff.
-- Leaving Sol at its default `low`, or raising it to `max`.
+- Hard-coding an effort the user did not ask for.
 - Quietly swapping in a different model when the requested one is missing.
 - Polling the children or sending a follow-up into an old child thread.
+- Dispatching from a stale roster without checking `orchestrator_capabilities`.
 - Running `:app:formatKotlin` and leaving reformatted unrelated files.
 - Committing at the end because the review is done.
