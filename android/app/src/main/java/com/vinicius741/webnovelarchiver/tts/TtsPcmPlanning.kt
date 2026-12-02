@@ -31,6 +31,64 @@ internal object TtsPcmPlanning {
      */
     private const val PHRASE_GAP_MIN_MS = 80L
 
+    /**
+     * The first frame after [head] where a segment starts (of [count], ascending by [startAt]) or the
+     * content ends ([contentEndFrames], negative while unknown); null when nothing lies ahead.
+     */
+    fun nextBoundary(
+        count: Int,
+        startAt: (Int) -> Long,
+        head: Long,
+        contentEndFrames: Long,
+    ): Long? {
+        var next: Long? = contentEndFrames.takeIf { it > head }
+        for (index in count - 1 downTo 0) {
+            val start = startAt(index)
+            if (start <= head) break
+            if (next == null || start < next) next = start
+        }
+        return next
+    }
+
+    /**
+     * How long a playing writer with a full buffer may sleep: until [framesToBoundary] has played at
+     * [speed] (plus [slackMs]), never under [minMs], never over [maxMs] of real time, and never over
+     * [bufferMarginMs] of buffered audio, which drains [speed] times faster than real time.
+     */
+    fun playingWaitMs(
+        framesToBoundary: Long?,
+        sampleRate: Int,
+        speed: Float,
+        minMs: Long,
+        maxMs: Long,
+        bufferMarginMs: Long,
+        slackMs: Long,
+    ): Long {
+        val playedSpeed = speed.takeIf { it > 0f } ?: 1f
+        val cap = minOf(maxMs, (bufferMarginMs / playedSpeed).toLong()).coerceAtLeast(minMs)
+        if (framesToBoundary == null || sampleRate <= 0) return cap
+        val untilBoundaryMs = (framesToMs(framesToBoundary, sampleRate) / playedSpeed).toLong()
+        return (untilBoundaryMs + slackMs).coerceIn(minMs, cap)
+    }
+
+    /**
+     * A position read at [anchorAtMs] carried forward to [nowMs] while the audio moves [contentPerMs]
+     * content milliseconds per real one, for at most [maxAheadMs], and never past [limitMs] (where
+     * the next item or pause starts).
+     */
+    fun extrapolateMs(
+        anchorMs: Long,
+        anchorAtMs: Long,
+        nowMs: Long,
+        contentPerMs: Float,
+        limitMs: Long,
+        maxAheadMs: Long,
+    ): Long {
+        if (contentPerMs <= 0f) return anchorMs
+        val elapsed = (nowMs - anchorAtMs).coerceIn(0L, maxAheadMs)
+        return (anchorMs + (elapsed * contentPerMs).toLong()).coerceAtMost(maxOf(anchorMs, limitMs))
+    }
+
     fun framesToMs(
         frames: Long,
         sampleRate: Int,

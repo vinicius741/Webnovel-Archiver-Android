@@ -42,11 +42,8 @@ internal class TtsNotificationManager(
             )
 
         val isPaused = snapshot?.isPaused == true
-        val title = snapshot?.title ?: context.getString(R.string.tts_notif_title)
-        val body =
-            lastErrorText
-                ?: snapshot?.let { timeLeftText(it) }
-                ?: context.getString(R.string.tts_notif_paused)
+        val title = title(snapshot)
+        val body = body(snapshot, lastErrorText)
 
         val builder =
             NotificationCompat
@@ -74,6 +71,38 @@ internal class TtsNotificationManager(
         )
         return builder.build()
     }
+
+    /**
+     * Everything the notification shows. Playback publishes on every sentence, but the text only
+     * changes once a minute, and re-posting a notification with a cover is costly for the system.
+     */
+    fun contentKey(
+        snapshot: TtsPlaybackSnapshot?,
+        lastErrorText: String?,
+        mediaSessionToken: MediaSessionCompat.Token?,
+        chapterSkipButtons: Boolean,
+        cover: Bitmap?,
+    ): List<Any?> =
+        listOf(
+            title(snapshot),
+            body(snapshot, lastErrorText),
+            snapshot != null,
+            snapshot?.isPaused == true,
+            snapshot?.storyId,
+            mediaSessionToken,
+            chapterSkipButtons,
+            cover?.let { System.identityHashCode(it) },
+        )
+
+    private fun title(snapshot: TtsPlaybackSnapshot?): String = snapshot?.title ?: context.getString(R.string.tts_notif_title)
+
+    private fun body(
+        snapshot: TtsPlaybackSnapshot?,
+        lastErrorText: String?,
+    ): String =
+        lastErrorText
+            ?: snapshot?.let { timeLeftText(it) }
+            ?: context.getString(R.string.tts_notif_paused)
 
     private fun timeLeftText(snapshot: TtsPlaybackSnapshot): String =
         if (snapshot.durationMs <= 0L) {

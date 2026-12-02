@@ -52,6 +52,9 @@ class TtsForegroundService : Service() {
     private var coverStoryId: String? = null
     private var coverBitmap: Bitmap? = null
 
+    /** What the posted notification shows; null when the next update must post regardless. */
+    private var postedNotificationKey: List<Any?>? = null
+
     private val errorListener: (TtsPlaybackError) -> Unit = { error -> showPlaybackError(error) }
 
     override fun onCreate() {
@@ -332,6 +335,7 @@ class TtsForegroundService : Service() {
             startForeground(NOTIFICATION_ID, notification)
         }
         foregroundStarted = true
+        postedNotificationKey = null
     }
 
     /**
@@ -424,10 +428,14 @@ class TtsForegroundService : Service() {
             startForegroundIfNeeded(buildNotification(lastSnapshot))
             return
         }
+        // Most updates are a new sentence that changes nothing shown; the MediaSession carries the position.
+        val key =
+            notificationManager.contentKey(lastSnapshot, lastErrorText, mediaSessionManager.sessionToken, chapterSkipButtons(), coverBitmap)
+        if (key == postedNotificationKey) return
         // MediaSession notifications are exempt from POST_NOTIFICATIONS on 13+; the TTS channel still controls visibility.
         runCatching {
             NotificationManagerCompat.from(this).notify(NOTIFICATION_ID, buildNotification(lastSnapshot))
-        }
+        }.onSuccess { postedNotificationKey = key }
     }
 
     /**

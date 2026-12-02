@@ -13,7 +13,6 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.distinctUntilChanged
-import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
@@ -76,6 +75,9 @@ internal class DataBackupScreenModel(
     private val mutableState = MutableStateFlow(DataBackupUiState(exports.running.value, BackupFilesState.Loading, data.storageIssues()))
     val state: StateFlow<DataBackupUiState> = mutableState.asStateFlow()
 
+    /** The last export count the files list reflects; observation restarts on every return to the app. */
+    private var filesReflectFinished = exports.finished.value
+
     init {
         this.scope.launch {
             mutableState.subscriptionCount
@@ -117,7 +119,14 @@ internal class DataBackupScreenModel(
 
     private suspend fun follow() {
         coroutineScope {
-            launch { exports.finished.drop(1).collect { loadFiles() } }
+            launch {
+                exports.finished.collect { finished ->
+                    if (finished == filesReflectFinished) return@collect
+                    loadFiles()
+                    // Only once loaded: a stop that cancels the load must leave it to the next return.
+                    filesReflectFinished = finished
+                }
+            }
             exports.running.collect { running -> mutableState.update { it.copy(export = running) } }
         }
     }

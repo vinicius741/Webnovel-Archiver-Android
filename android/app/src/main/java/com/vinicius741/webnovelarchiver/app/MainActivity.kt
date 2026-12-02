@@ -65,6 +65,7 @@ import com.vinicius741.webnovelarchiver.ui.FoldTracker
 import com.vinicius741.webnovelarchiver.ui.ThemeManager
 import com.vinicius741.webnovelarchiver.ui.alert
 import com.vinicius741.webnovelarchiver.ui.captureScreenViewState
+import com.vinicius741.webnovelarchiver.ui.launchWhileVisible
 import com.vinicius741.webnovelarchiver.ui.systemBarBottom
 import com.vinicius741.webnovelarchiver.ui.systemBarTop
 import com.vinicius741.webnovelarchiver.ui.toast
@@ -466,15 +467,17 @@ class MainActivity :
      * with chapters waiting to download (Downloads), and a dot while audio generates (Listen).
      */
     private fun attachShellBadges(narration: com.vinicius741.webnovelarchiver.narration.NarrationCoordinator) {
-        scope.launch {
+        scope.launchWhileVisible(this, Dispatchers.Main.immediate) {
             repository.downloadState.collect { snapshot ->
                 shell.setBadge(ShellDestination.DOWNLOADS, ShellBadgePlanning.downloadsBadge(snapshot.queue))
             }
         }
+        // Badges follow only while the app is visible: the flows replay on return, and planning the
+        // Updates overview on every download tick in the background would cost battery for nothing.
         // Forecasting every novel is too slow for the main thread on each download tick, so the
         // Updates overview is planned in the background when the library changes. The Updates
         // screen reuses that plan, so opening it skips the forecast.
-        scope.launch {
+        scope.launchWhileVisible(this, Dispatchers.Main.immediate) {
             val cache = updatesSyncs.overviewCache
             repository.downloadState.collectLatest { snapshot ->
                 val now = System.currentTimeMillis()
@@ -486,7 +489,7 @@ class MainActivity :
                 shell.setBadge(ShellDestination.UPDATES, overview.count(UpdatesPlanning.Section.MAY_BE_OUT))
             }
         }
-        scope.launch {
+        scope.launchWhileVisible(this, Dispatchers.Main.immediate) {
             narration.progress.collect { progress -> shell.setBadge(ShellDestination.LISTEN, null, dot = progress != null) }
         }
     }

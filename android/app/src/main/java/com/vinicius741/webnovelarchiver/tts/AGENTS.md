@@ -10,6 +10,7 @@ Applies to `tts/` (including `kokoro/` and `phonon/`), `feature/player/`, and th
 - Saved places resolve by their text anchor (`TtsPositionPlanning.resolve`), so bump `TtsTextPreparation.CHUNKING_VERSION` when sentence numbering changes.
 - Do not read repository settings on the main thread before `awaitRepositoryReady`: a restarted service can run ahead of startup, and the first read can deadlock against it.
 - Playback state comes from `TtsEngine.playbackState`; per-story resume positions persist in `tts_positions.json` (see `docs/tts/tts-podcast-player.md`). `TtsSessionStore` writes listener changes after a 250 ms debounce but plain forward progress at most every 10 s (`PROGRESS_INTERVAL_MS`, the most a process death loses); pause, stop and finish must keep writing at once.
+- Battery: `TtsPcmPlayer` keeps a 2 s track buffer on Android 12+ and sleeps until the next item, phrase pause or end (at most 250 ms) instead of polling; the service re-posts its notification only when its visible content changes (`TtsNotificationManager.contentKey`).
 - A saved story-description session is never resumed (`TtsSessionPlanning.isResumeEligible`); the app has no description read-aloud.
 
 ## The Listening settings sample and built-in models
@@ -25,7 +26,7 @@ Applies to `tts/` (including `kokoro/` and `phonon/`), `feature/player/`, and th
 ## Player UI (`feature/player/`)
 
 - The app-level mini-player bar (`TtsMiniPlayer`) is app chrome the activity owns and attaches once, refreshed after every screen build through `onScreenBuilt`. It docks in the app shell's bottom shelf above the navigation bar while a session is loaded, and hides on Reader, Now Playing and Listen.
-- Now Playing (`showPlayer`, `AppRoute.Player`) runs on `PlayerScreenModel`, which reads `PlayerData` (`RepositoryPlayerData`: playback, the playing story, its pack's voice, the chapter's sentences, the saved place) while a renderer collects. `PlayerRenderer` rebuilds only when the playing chapter changes and closes the screen on an authoritative stop. It patches the controls on each update and ticks the time labels once a second (`tickerFlow`, bound while attached).
+- Now Playing (`showPlayer`, `AppRoute.Player`) runs on `PlayerScreenModel`, which reads `PlayerData` (`RepositoryPlayerData`: playback, the playing story, its pack's voice, the chapter's sentences, the saved place) while a renderer collects. `PlayerRenderer` rebuilds only when the playing chapter changes and closes the screen on an authoritative stop. It patches the controls on each update and ticks the time labels once a second (`tickerFlow`, bound while attached). `bindWhileAttached` and `launchWhileVisible` (`ui/StateBinding.kt`) collect only while the activity is started, so nothing renders with the app in the background or the screen off; the mini player and read-along follow playback the same way.
 - Transport, speed, sleep timer, history and stop go through `PlaybackControls` (`ServicePlaybackControls` sends the playback service's commands), which the Listen screen and the mini player share.
 
 ## The Reader (`feature/reader/`)

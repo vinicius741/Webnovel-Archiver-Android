@@ -7,9 +7,10 @@ import com.vinicius741.webnovelarchiver.navigation.ScreenHost
 import com.vinicius741.webnovelarchiver.tts.TtsPlaybackSnapshot
 import com.vinicius741.webnovelarchiver.ui.coverImage
 import com.vinicius741.webnovelarchiver.ui.dp
+import com.vinicius741.webnovelarchiver.ui.launchWhileVisible
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.collect
-import kotlinx.coroutines.launch
 
 /**
  * App-level TTS mini-player: docked in the app shell's bottom shelf above the navigation bar while a
@@ -53,7 +54,8 @@ internal class TtsMiniPlayer(
             FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.WRAP_CONTENT),
         )
         refresh(animate = false)
-        return host.scope.launch {
+        // Only while the app is visible: the bar cannot be seen otherwise, and it catches up on return.
+        return host.scope.launchWhileVisible(app, Dispatchers.Main.immediate) {
             playback.collect { update ->
                 latest = update.snapshot
                 bar.applySnapshot(update.snapshot)

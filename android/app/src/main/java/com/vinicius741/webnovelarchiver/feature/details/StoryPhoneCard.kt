@@ -23,11 +23,13 @@ import com.vinicius741.webnovelarchiver.ui.Spacing
 import com.vinicius741.webnovelarchiver.ui.ThemeManager
 import com.vinicius741.webnovelarchiver.ui.Type
 import com.vinicius741.webnovelarchiver.ui.dp
+import com.vinicius741.webnovelarchiver.ui.launchWhileVisible
 import com.vinicius741.webnovelarchiver.ui.makeButton
 import com.vinicius741.webnovelarchiver.ui.makeText
 import com.vinicius741.webnovelarchiver.ui.roundedBg
 import com.vinicius741.webnovelarchiver.ui.strokeBg
 import com.vinicius741.webnovelarchiver.ui.tintedIcon
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
@@ -222,8 +224,9 @@ internal class StoryPhoneCard(
         observer?.cancel()
         val coordinator = host.narration
         val running = coordinator.progress.map { it?.takeUnless { p -> p.preparing }?.job?.id }.distinctUntilChanged()
+        // Only while the app is visible: generation ahead of playback updates this on every sentence.
         observer =
-            host.scope.launch {
+            host.scope.launchWhileVisible(host.app, Dispatchers.Main.immediate) {
                 launch {
                     combine(
                         coordinator.queueState.map { it.jobs }.distinctUntilChanged(),

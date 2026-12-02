@@ -8,6 +8,7 @@ import android.view.View
 import android.view.ViewConfiguration
 import android.webkit.JavascriptInterface
 import android.webkit.WebView
+import androidx.lifecycle.Lifecycle
 import com.vinicius741.webnovelarchiver.data.diagnostics.ActivityCategory
 import com.vinicius741.webnovelarchiver.data.diagnostics.ActivityLog
 import com.vinicius741.webnovelarchiver.feature.narration.playIfGenerated
@@ -16,10 +17,10 @@ import com.vinicius741.webnovelarchiver.navigation.ScreenHost
 import com.vinicius741.webnovelarchiver.tts.TtsForegroundService
 import com.vinicius741.webnovelarchiver.tts.TtsPlaybackSnapshot
 import com.vinicius741.webnovelarchiver.tts.TtsPlaybackUpdate
+import com.vinicius741.webnovelarchiver.ui.launchWhileVisible
 import com.vinicius741.webnovelarchiver.ui.toast
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
-import kotlinx.coroutines.launch
 import kotlin.math.abs
 
 /**
@@ -144,7 +145,9 @@ internal class ReaderReadAlong(
         // Dispatched, not immediate: attaching happens inside the screen build, and the first
         // update may open another chapter, which must not re-enter that build.
         listener =
-            host.scope.launch(Dispatchers.Main) {
+            // Paused while the app is in the background, where the page cannot be seen; the latest
+            // state replays on return.
+            host.scope.launchWhileVisible(host.app, Dispatchers.Main) {
                 host.ttsEngine.playbackState.collect(::onPlayback)
             }
     }
@@ -214,6 +217,12 @@ internal class ReaderReadAlong(
         page.postDelayed({
             healPending = false
             if (!page.isAttachedToWindow) return@postDelayed
+            // In the background the listener waits for the app to return, which replays the latest state.
+            if (!host.app.lifecycle.currentState
+                    .isAtLeast(Lifecycle.State.STARTED)
+            ) {
+                return@postDelayed
+            }
             val latest = host.ttsEngine.playbackState.value
             val listening = listener?.isActive == true
             val caughtUp = ReadAlongPlanning.afterPlayback(state, latest, storyId, chapterId) == state

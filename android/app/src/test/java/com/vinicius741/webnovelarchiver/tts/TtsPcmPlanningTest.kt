@@ -152,4 +152,53 @@ class TtsPcmPlanningTest {
         val clip = speechWithGaps(200L to false, 100L to true, 200L to false)
         assertTrue(TtsPcmPlanning.phraseBreaks(clip).isEmpty())
     }
+
+    @Test
+    fun nextBoundaryIsTheFirstSegmentStartOrContentEndAfterTheHead() {
+        val starts = listOf(0L, 1_000L, 2_500L, 4_000L)
+        assertEquals(1_000L, TtsPcmPlanning.nextBoundary(starts.size, starts::get, head = 0L, contentEndFrames = -1L))
+        assertEquals(2_500L, TtsPcmPlanning.nextBoundary(starts.size, starts::get, head = 1_000L, contentEndFrames = -1L))
+        assertNull(TtsPcmPlanning.nextBoundary(starts.size, starts::get, head = 4_000L, contentEndFrames = -1L))
+        assertEquals(5_000L, TtsPcmPlanning.nextBoundary(starts.size, starts::get, head = 4_200L, contentEndFrames = 5_000L))
+        // Whichever comes first: here the content ends before the next queued segment starts.
+        assertEquals(3_000L, TtsPcmPlanning.nextBoundary(starts.size, starts::get, head = 2_600L, contentEndFrames = 3_000L))
+        assertNull(TtsPcmPlanning.nextBoundary(0, { 0L }, head = 10L, contentEndFrames = 10L))
+    }
+
+    @Test
+    fun playingWaitSleepsUntilTheBoundaryWithinTheSpeedScaledCap() {
+        fun wait(
+            frames: Long?,
+            speed: Float,
+            bufferMarginMs: Long = 500L,
+        ) = TtsPcmPlanning.playingWaitMs(frames, 24_000, speed, minMs = 20L, maxMs = 250L, bufferMarginMs = bufferMarginMs, slackMs = 5L)
+        // 2,400 frames at 24 kHz are 100 ms at 1x and 50 ms at 2x.
+        assertEquals(105L, wait(2_400L, 1f))
+        assertEquals(55L, wait(2_400L, 2f))
+        // Far boundaries and none at all wait the cap: 250 ms of real time at most, even when slow.
+        assertEquals(250L, wait(240_000L, 1f))
+        assertEquals(250L, wait(null, 0.5f))
+        // A 2 s buffer's quarter still covers 250 ms at 2x; at 3x it bounds the wait.
+        assertEquals(250L, wait(null, 2f))
+        assertEquals(166L, wait(null, 3f))
+        // A short buffer (before Android 12) shrinks the cap as speed rises.
+        assertEquals(125L, wait(null, 1f, bufferMarginMs = 125L))
+        assertEquals(62L, wait(null, 2f, bufferMarginMs = 125L))
+        // A boundary already reached still waits the minimum, so the loop never spins.
+        assertEquals(20L, wait(0L, 1f))
+        assertEquals(20L, wait(null, 100f))
+        // An unset speed counts as 1x.
+        assertEquals(250L, wait(null, 0f))
+    }
+
+    @Test
+    fun extrapolatedPositionMovesWithTheAudioButStopsAtTheSegmentAndTheHorizon() {
+        assertEquals(1_000L, TtsPcmPlanning.extrapolateMs(1_000L, 5_000L, 5_200L, 0f, Long.MAX_VALUE, 500L))
+        assertEquals(1_400L, TtsPcmPlanning.extrapolateMs(1_000L, 5_000L, 5_200L, 2f, Long.MAX_VALUE, 500L))
+        assertEquals(1_300L, TtsPcmPlanning.extrapolateMs(1_000L, 5_000L, 5_200L, 2f, 1_300L, 500L))
+        assertEquals(1_500L, TtsPcmPlanning.extrapolateMs(1_000L, 5_000L, 9_000L, 1f, Long.MAX_VALUE, 500L))
+        // A clock read before the anchor and a limit behind it never move the position back.
+        assertEquals(1_000L, TtsPcmPlanning.extrapolateMs(1_000L, 5_000L, 4_000L, 1f, Long.MAX_VALUE, 500L))
+        assertEquals(1_000L, TtsPcmPlanning.extrapolateMs(1_000L, 5_000L, 5_200L, 1f, 900L, 500L))
+    }
 }
