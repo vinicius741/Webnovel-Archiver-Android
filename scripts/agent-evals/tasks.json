@@ -1,0 +1,50 @@
+[
+  {
+    "id": "locate-chapter-commit",
+    "kind": "locate",
+    "prompt": "In this repo, which AppRepository function commits a downloaded chapter together with its queue job in one transaction, and what are the values of the enum it returns? Answer in two short lines.",
+    "all_of": ["completeDownloadedChapter", "COMMITTED", "SKIPPED", "CHAPTER_MISSING"]
+  },
+  {
+    "id": "locate-tts-positions",
+    "kind": "locate",
+    "prompt": "Which AppStorage property holds the per-story listening positions, and what JSON file name does it persist to? Answer in one short line.",
+    "all_of": ["ttsPositionsDoc", "tts_positions\\.json"]
+  },
+  {
+    "id": "locate-job-status",
+    "kind": "locate",
+    "prompt": "In the DownloadJobStatus enum, what does parse() return for an unknown string, and which wire strings count as cancellable? Answer in two short lines.",
+    "all_of": ["Failed", "pending", "downloading", "paused"]
+  },
+  {
+    "id": "locate-delete-story",
+    "kind": "locate",
+    "prompt": "List everything AppStorage.deleteStory removes besides the story's own JSON file (one short bullet each, no code).",
+    "all_of": ["index", "chapter", "epub", "cover", "character", "(metric|trend)", "queue"]
+  },
+  {
+    "id": "why-serialized-name",
+    "kind": "rationale",
+    "prompt": "Why does EpubConfig.startAtBookmark carry @SerializedName(\"startAfterBookmark\")? Answer in one or two sentences.",
+    "all_of": ["(existing|on-disk|old|legacy|historical)", "(backup|config|JSON)"]
+  },
+  {
+    "id": "why-restore-root",
+    "kind": "rationale",
+    "prompt": "Why does AppStorage keep its full-restore work directory (restoreRoot) in filesDir instead of cacheDir? Answer in one or two sentences.",
+    "all_of": ["(cache|trim|purge|clear)", "(library|restore|mid|partial|renamed|swap)"]
+  },
+  {
+    "id": "why-sync-guards",
+    "kind": "rationale",
+    "prompt": "Why does AppRepository.commitSyncedStory take startedGeneration and requireExisting? Answer in two short sentences, one per parameter.",
+    "all_of": ["(replaced|cleared|restore)", "(delet|remov)", "(recreate|re-create|resurrect|reappear|discard)"]
+  },
+  {
+    "id": "why-lowercase-enum",
+    "kind": "rationale",
+    "prompt": "Why are the DownloadStatus enum entries lowercase instead of conventional UPPER_CASE? Answer in one or two sentences.",
+    "all_of": ["Gson", "(name|serializ)", "(existing|on-disk|backup|persist|break)"]
+  }
+]

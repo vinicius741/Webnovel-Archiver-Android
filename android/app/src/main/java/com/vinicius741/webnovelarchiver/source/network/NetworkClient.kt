@@ -82,7 +82,7 @@ class NetworkClient(
     internal val reusablePages = ConcurrentHashMap<String, PreparedPage>()
     internal val reusablePageLocks = ConcurrentHashMap<String, Mutex>()
 
-    // R29: callers registered between lock get-or-create and completed withLock; eviction must
+    // Callers registered between lock get-or-create and completed withLock; eviction must
     // never drop their mutex, so concurrent same-key callers keep sharing one fetch.
     internal val acquiringPageLockCounts = ConcurrentHashMap<String, Int>()
 
@@ -223,7 +223,7 @@ class NetworkClient(
                     )
                     val isRateLimited = result.statusCode in policy.retryableStatusCodes
                     if (isRateLimited) {
-                        // R14: the accepted server deadline reaches the shared host coordinator as
+                        // The accepted server deadline reaches the shared host coordinator as
                         // soon as the response arrives, so no other operation on this host can
                         // request inside the server-directed wait either.
                         val requestedRetryAfter = retryBackoff.retryAfterMillis(result.retryAfterHeader, policy)
@@ -260,7 +260,7 @@ class NetworkClient(
         try {
             withContext(ioDispatcher) {
                 val call = client.newCall(request)
-                // R13: a total per-call deadline (overridable per request class) plus real
+                // A total per-call deadline (overridable per request class) plus real
                 // cancellation — cancelling the coroutine cancels the in-flight OkHttp call so a
                 // dead UI operation stops occupying a worker.
                 call.timeout().timeout(callTimeoutMillis ?: DEFAULT_CALL_TIMEOUT_MILLIS, TimeUnit.MILLISECONDS)
@@ -470,7 +470,7 @@ object NetworkRequests {
         return builder.build()
     }
 
-    /** Request builder for binary downloads (cover images) — reuses the shared client (R6). */
+    /** Request builder for binary downloads (cover images) — reuses the shared client. */
     fun binaryRequest(url: String): Request =
         Request
             .Builder()

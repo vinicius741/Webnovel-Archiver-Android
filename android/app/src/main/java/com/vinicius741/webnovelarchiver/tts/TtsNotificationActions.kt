@@ -32,7 +32,7 @@ object TtsNotificationActions {
     /** Stop that also forgets the story's saved position (variant switch remaps chunk indices). */
     const val EXTRA_FORGET_POSITION = "forgetPosition"
 
-    /** Play-pause toggle surfaced from the MediaSession callback (parity gaps 1 & 2). */
+    /** Play-pause toggle surfaced from the MediaSession callback. */
     const val ACTION_PLAY_PAUSE = "com.vinicius741.webnovelarchiver.tts.PLAY_PAUSE"
 
     /** Compact-view action indexes (Prev / Play-Pause / Next) shown in the lock-screen media card.

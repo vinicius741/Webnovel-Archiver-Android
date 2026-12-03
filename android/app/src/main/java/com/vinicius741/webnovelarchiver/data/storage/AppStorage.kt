@@ -50,14 +50,11 @@ internal data class JsonImportSnapshot(
 }
 
 /**
- * Low-level file-based persistence. All JSON documents are written through [DurableJson] (AtomicFile
- * with a schema/app-version envelope); chapter HTML and EPUBs go through [AtomicFileWrites]
- * (write-temp + fsync + rename). Chapter paths are stored relative to [root] so backups/restores
- * and app data moves stay portable. Full backup restore is transactional (staging root + atomic
- * swap), keeping the previous data intact until the new tree is fully written and verified.
- *
- * Reliability R1 (storage durability) + R1.3 (relative chapter paths) + R7 (hardened restore) live
- * here; higher-level transactional/state-flow APIs live in [AppRepository].
+ * Low-level file-based persistence. JSON documents are written through [DurableJson]; chapter HTML and
+ * EPUBs through [AtomicFileWrites]. Chapter paths are stored relative to [root] so backups, restores
+ * and app data moves stay portable. Full restore swaps a staged root in atomically, so the previous
+ * data stays intact until the new tree is written and verified. Cross-document transactions and state
+ * flows live in [AppRepository].
  */
 class AppStorage(
     context: Context,
@@ -102,7 +99,7 @@ class AppStorage(
     private val _storageHealth = MutableStateFlow(StorageHealthSnapshot())
     val storageHealth: StateFlow<StorageHealthSnapshot> = _storageHealth.asStateFlow()
 
-    /** Backup/restore engine (Reliability R1.2 + R7). Delegated lazily to avoid constructing it for CRUD-only use. */
+    /** Lazy so CRUD-only use never constructs the backup engine. */
     private val backupRestore: BackupRestoreCoordinator by lazy { BackupRestoreCoordinator(this) }
 
     internal val libraryIndex = File(root, "library_index.json")
@@ -120,12 +117,10 @@ class AppStorage(
     private val aiSettingsFile = File(root, "ai_settings.json")
 
     /**
-     * One cached JSON document: owns read, normalize, atomic write, and the in-memory current
-     * value. Every access synchronizes on the owning [AppStorage] (the same monitor the
-     * maintenance coordinator and every other document use), writes reuse the shared envelope +
-     * health fences, and on-disk bytes are unchanged from the hand-written getters/savers this
-     * replaced. The value loads lazily on first access; [reload] refreshes it after a restore or
-     * wipe replaced the storage root's contents.
+     * One cached JSON document: owns read, normalize, atomic write and the in-memory value. Access
+     * synchronizes on the owning [AppStorage], the same monitor the maintenance coordinator and every
+     * other document use. The value loads lazily; [reload] refreshes it after a restore or wipe
+     * replaced the root's contents.
      */
     internal inner class JsonDocument<T : Any>(
         val file: File,
@@ -196,7 +191,7 @@ class AppStorage(
 
     internal val aiSettingsDoc = JsonDocument(aiSettingsFile, typeOf<AiSettings>(), { AiSettings() }, PreferenceNormalization::aiSettings)
 
-    /** Per-story listening positions (`storyId → TtsStoryPosition`); same on-disk map as before it was cached. */
+    /** Keyed by story id. */
     internal val ttsPositionsDoc =
         JsonDocument<Map<String, TtsStoryPosition>>(ttsPositionsFile, typeOf<MutableMap<String, TtsStoryPosition>>(), { mutableMapOf() })
 
@@ -250,29 +245,21 @@ class AppStorage(
             story.dateAdded = existing?.dateAdded ?: story.dateAdded
         }
         saveStoryOnly(story)
-        // R21: the index only changes when membership changes — an existing-story update must not
-        // rewrite it (one whole-library document per save, for nothing).
+        // The index lists membership only; updating an existing story must not rewrite the whole-library document.
         if (membershipChanged) write(libraryIndex, ids)
     }
 
-    /**
-     * Reads the recorded metric-history for [id]. Returns an empty history when the file is absent
-     * (a story that has never been synced since the trend feature shipped, or whose history was
-     * deleted with the story).
-     */
+    /** Empty history when the file is absent: never synced, or deleted with the story. */
     @Synchronized
     fun getMetricHistory(id: String): StoryMetricHistory {
         val raw = read<StoryMetricHistory>(metricFile(id)) ?: return StoryMetricHistory(storyId = id)
-        // Pin storyId from the lookup key so the returned model is authoritative about which story it
-        // belongs to, regardless of what (or whether) the JSON stored for the field.
+        // The lookup key, not the stored JSON, decides which story this history belongs to.
         return raw.copy(storyId = id)
     }
 
     /**
-     * Appends one [snapshot] to the story's metric history under the storage monitor, applying the
-     * same-day coalescing + downsampling retention from [MetricSnapshotPlanning]. The read-modify-
-     * write is fully synchronized on this [AppStorage] (the same monitor the sync engine holds while
-     * writing the story itself), so two concurrent syncs cannot interleave their history writes.
+     * Appends [snapshot] with the retention from [MetricSnapshotPlanning]. Runs under the monitor the
+     * sync engine holds while writing the story, so two concurrent syncs cannot interleave history writes.
      */
     @Synchronized
     fun appendMetricSnapshot(
@@ -291,7 +278,6 @@ class AppStorage(
         write(metricFile(id), stripped)
     }
 
-    /** Removes the metric history for [id]; a no-op if it never existed. */
     @Synchronized
     fun deleteMetricHistory(id: String) {
         metricFile(id).delete()
@@ -405,7 +391,7 @@ class AppStorage(
         return StartupLibraryLoad(stories, changed)
     }
 
-    /** Persists only the startup pass's changed story documents; the index is untouched (R20/R21). */
+    /** Persists only the startup pass's changed story documents; the index is untouched. */
     @Synchronized
     internal fun persistStartupStories(stories: List<Story>) {
         stories.forEach { story ->
@@ -418,12 +404,9 @@ class AppStorage(
     fun saveQueue(jobs: List<DownloadJob>) = writeQueueFile(jobs)
 
     /**
-     * Snapshots the library index, every story file, and the tabs file into [dest], returning a
-     * [JsonImportSnapshot] that [restoreJsonImportSnapshot] can use to roll a failed JSON import
-     * back to its pre-import state. Intended for [BackupRestoreCoordinator.importBackupUri]: a
-     * malformed or partial merge must never leave the library in a mixed state. The caller wraps
-     * read+merge+write in the same `storage`
-     * monitor and only restores on failure.
+     * Snapshots the library index, story files and tabs into [dest] so [restoreJsonImportSnapshot] can
+     * undo a failed [BackupRestoreCoordinator.importBackupUri]: a malformed or partial merge must never
+     * leave a mixed library. The caller holds the storage monitor across read, merge and write.
      */
     @Synchronized
     internal fun snapshotLibraryAndTabs(dest: File): JsonImportSnapshot {
@@ -504,19 +487,14 @@ class AppStorage(
         check(target.exists()) { "Could not restore ${target.name}" }
     }
 
-    /** Removes a temporary import snapshot directory once the import has committed successfully. */
     internal fun discardJsonImportSnapshot(snapshot: JsonImportSnapshot) {
         snapshot.root.deleteRecursively()
     }
 
     /**
-     * Atomic read-modify-write of the queue: [transform] runs under the storage monitor so the read
-     * and the write cannot be interleaved by another queue writer (e.g. the download process loop).
-     * Non-suspending and fast (one small JSON file), so callers on the main thread don't block on a
-     * coroutine mutex. [AppRepository] uses this same `storage` monitor for its multi-document RMW
-     * (story + queue together) via `synchronized(storage)`, so this method, the repository, and the
-     * download engine all share one serialization point — there is no separate transaction mutex;
-     * the JVM monitor on this [AppStorage] instance is the real lock.
+     * Atomic read-modify-write of the queue. The JVM monitor on this [AppStorage] is the only lock:
+     * [AppRepository] and the download engine synchronize on it too, and there is no coroutine mutex
+     * for main-thread callers to block on.
      */
     @Synchronized
     fun mutateQueueInPlace(transform: (MutableList<DownloadJob>) -> List<DownloadJob>): List<DownloadJob> {
@@ -526,13 +504,7 @@ class AppStorage(
         return updated
     }
 
-    /**
-     * Atomically persists an enqueued [story] (with its status/lastUpdated already mutated by the
-     * caller) together with the new [jobs] queue, under one storage monitor acquisition. This is the
-     * enqueue equivalent of [mutateQueueInPlace]: the story save + queue save can't be interleaved by
-     * a concurrent writer, and no coroutine mutex blocking is involved (Reliability R3 — single-owner
-     * without ANR risk from [runBlocking] on the main thread).
-     */
+    /** Enqueue counterpart of [mutateQueueInPlace]: saves the already-mutated [story] and the new [jobs] under one monitor hold. */
     @Synchronized
     fun saveEnqueue(
         story: Story,
@@ -605,7 +577,6 @@ class AppStorage(
         return "f${file.length()}:${file.lastModified()}:${chapter.filePath}"
     }
 
-    /** File-metadata availability check: no full chapter read just to test for content. */
     @Synchronized
     fun chapterAvailable(chapter: Chapter): Boolean =
         chapter.content != null || resolveChapterPath(chapter.filePath)?.let { File(it).isFile } == true
@@ -659,9 +630,8 @@ class AppStorage(
     }
 
     /**
-     * Streams an EPUB to its final file (S5): [block] writes into an [OutputStream] backed by a temp
-     * file, which is fsync'd and renamed into place on success. Lets EpubEngine stream the ZIP
-     * chapter-by-chapter instead of building one big [ByteArrayOutputStream] in memory.
+     * [block] writes the EPUB into a temp file that is fsync'd and renamed into place on success, so
+     * the ZIP streams chapter by chapter instead of being built in memory.
      */
     @Synchronized
     fun saveEpubStreamed(
@@ -687,12 +657,8 @@ class AppStorage(
     }
 
     /**
-     * Lists every `.epub` file physically present for [storyId] under its per-story epub directory
-     * (`webnovel_archiver/epubs/<safeName(storyId)>/`), oldest first. This is the source of truth for
-     * the "Legacy EPUBs" screen: callers compare these absolute paths against [Story.epubPaths] to
-     * separate currently-referenced files from orphans left behind by write-only regeneration (see
-     * [com.vinicius741.webnovelarchiver.epub.EpubEngine.generate]). Returns an empty list when the
-     * directory does not exist (a story that never generated an EPUB), never throws.
+     * Every `.epub` on disk for [storyId], oldest first. Callers compare it with [Story.epubPaths] to
+     * find orphans left by regeneration (the "Legacy EPUBs" screen).
      */
     @Synchronized
     fun listEpubs(storyId: String): List<File> =
@@ -704,11 +670,8 @@ class AppStorage(
             .orEmpty()
 
     /**
-     * Deletes a single EPUB file for [storyId] located at [absolutePath]. Used by the Legacy EPUBs
-     * screen to reclaim disk space from leftover files. Safety-checked at the storage boundary:
-     * the target must be a real `.epub` file whose canonical parent is exactly this story's per-story
-     * epub directory, which also defeats path-traversal (the canonical path must start with
-     * [epubRoot]'s canonical path). Returns `true` only when the file was actually removed.
+     * Deletes one leftover EPUB. The target must be a real `.epub` whose canonical parent is exactly
+     * this story's epub directory; returns `true` only when the file was removed.
      */
     @Synchronized
     fun deleteEpubFile(
@@ -725,11 +688,6 @@ class AppStorage(
         if (canonicalParent != canonicalStoryDir || !canonicalStoryDir.startsWith(canonicalRoot)) return false
         return file.delete()
     }
-
-    // ──────────────────────────────────────────────────────────────────────────────
-    // Backup / restore. The full implementation lives in
-    // [BackupRestoreCoordinator] so this class stays focused on JSON CRUD + path resolution.
-    // ──────────────────────────────────────────────────────────────────────────────
 
     fun exportFullBackup(onProgress: (String) -> Unit = {}): File = backupRestore.exportFullBackup(onProgress)
 
