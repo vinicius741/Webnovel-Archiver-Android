@@ -211,7 +211,7 @@ internal interface TtsSessionPersistence {
 /**
  * Production persistence target. Routes writes through the repository so the in-memory session cache
  * and the on-disk JSON stay coherent in a single call — the repository updates both under its
- * transaction lock (Reliability R2). Without this, a pause flushed here would update only disk while
+ * transaction lock. Without this, a pause flushed here would update only disk while
  * [com.vinicius741.webnovelarchiver.tts.TtsPlaybackPreparer.resume] reads the still-stale cache and
  * resume silently no-ops.
  */

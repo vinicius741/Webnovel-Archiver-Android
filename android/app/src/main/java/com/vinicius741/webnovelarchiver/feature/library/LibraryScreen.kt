@@ -336,7 +336,7 @@ private class LibraryRenderer(
         }
     }
 
-    /** R22: the search re-filters every page's grid in the pause between keystrokes. */
+    /** The search re-filters every page's grid in the pause between keystrokes. */
     private fun applyQueryAfterPause() {
         queryApply?.cancel()
         queryApply =
@@ -377,5 +377,5 @@ private class LibraryRenderer(
     private fun progressOf(stories: List<Story>) = stories.associate { it.id to (it.downloadedChapters to it.totalChapters) }
 }
 
-/** R22: pause between keystrokes before rebuilding every library page's grid. */
+/** Pause between keystrokes before rebuilding every library page's grid. */
 private const val SEARCH_APPLY_DEBOUNCE_MS = 200L

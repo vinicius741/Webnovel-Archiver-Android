@@ -4,10 +4,9 @@ import com.vinicius741.webnovelarchiver.domain.model.TtsHistoryEntry
 import com.vinicius741.webnovelarchiver.domain.model.TtsSession
 
 /**
- * A point-in-time description of TTS playback, used to drive the MediaSession playback state +
- * metadata (parity gap 1) and the in-reader floating transport (parity gap 4). Built from the
- * persisted [TtsSession] + the live chunk count, so the foreground service, the MediaSession, and
- * the reader transport all observe one consistent snapshot.
+ * Point-in-time TTS playback state for the MediaSession and the in-reader transport. Built from the
+ * persisted [TtsSession] and the live chunk count, so the foreground service, the MediaSession and
+ * the reader all observe one consistent snapshot.
  */
 data class TtsPlaybackSnapshot(
     val title: String,

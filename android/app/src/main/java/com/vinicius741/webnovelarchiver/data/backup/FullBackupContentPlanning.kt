@@ -5,7 +5,7 @@ import com.vinicius741.webnovelarchiver.domain.model.Story
 import java.io.File
 
 /**
- * R10: decides, before the ZIP is written, which downloaded chapters have exportable content and
+ * Decides, before the ZIP is written, which downloaded chapters have exportable content and
  * which expected items are missing. A successful export must never silently omit content the
  * library reports as available.
  */

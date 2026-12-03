@@ -172,7 +172,7 @@ class MainActivity :
             ) {
                 val outcome = repository.importFullBackupUri(uri)
                 toast(outcome)
-                // R12: restore failures return a message string, not an exception. Most carry
+                // Restore failures return a message string, not an exception. Most carry
                 // RESTORE_FAILED_PREFIX; verify-stage ("Restore verify failed: …") and missing-input
                 // returns don't, so only restoreSummary's "Restored …" counts as success.
                 if (outcome.startsWith(FullBackupRestorePlanning.RESTORE_FAILED_PREFIX) || !outcome.startsWith("Restored")) {

@@ -35,7 +35,7 @@ internal class BackupExporter(
         BackupExportPlanning.validateFullBackup(library.size)?.let { error(it) }
         val metricFiles = collectMetricFiles(library)
         val coverFiles = collectCoverFiles(library, onProgress)
-        // R10: expected-but-absent content is counted and reported, and the manifest records it —
+        // Expected-but-absent content is counted and reported, and the manifest records it —
         // a successful export never silently omits content the library reports as available.
         val chapterPlan =
             FullBackupContentPlanning.planChapterContent(
@@ -130,7 +130,7 @@ internal class BackupExporter(
             chapter.source != null && compactor != null ->
                 zip.write(ChapterMarkupCompaction.compactBytes(chapter.source.readBytes(), compactor))
             chapter.source != null -> chapter.source.inputStream().use { it.copyTo(zip) }
-            // R10: a downloaded chapter whose file is missing but whose legacy
+            // A downloaded chapter whose file is missing but whose legacy
             // inline content survives is materialized instead of dropped.
             chapter.inlineContent != null ->
                 zip.write((compactor?.compact(chapter.inlineContent) ?: chapter.inlineContent).toByteArray(Charsets.UTF_8))
@@ -168,7 +168,7 @@ internal class BackupExporter(
             "regexCleanupRules" to storage.regexRulesDoc.get(),
             "ttsSettings" to storage.ttsSettingsDoc.get(),
             "ttsSession" to storage.getTtsSession(),
-            // R11: per-story resume positions, so stories whose playback was explicitly stopped
+            // Per-story resume positions, so stories whose playback was explicitly stopped
             // (session cleared, position kept) still resume where the listener left off.
             "ttsPositions" to storage.getTtsStoryPositions(),
             "foldLayoutMode" to displayPreferences.foldLayoutMode,

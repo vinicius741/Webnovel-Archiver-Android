@@ -80,7 +80,7 @@ class AppContainer internal constructor(
     val time: AppTime = simulation?.time ?: AppTime.Real
 
     // Orphaned .tmp.N backup temps mean a process death mid-write; nothing else can be writing at process start.
-    // R07: recover an interrupted full restore BEFORE AppStorage creates or hydrates the live root.
+    // Recover an interrupted full restore BEFORE AppStorage creates or hydrates the live root.
     private val storage =
         run {
             com.vinicius741.webnovelarchiver.data.storage.RestoreStartupRecovery
@@ -198,9 +198,9 @@ class AppContainer internal constructor(
     private val repositoryStartup =
         RepositoryStartup {
             // One storage monitor guards the whole load/recovery/hydration transaction; concurrent file APIs wait on it.
-            // R20: the library is read exactly once — default coercion, Patreon reconciliation, and
+            // The library is read exactly once — default coercion, Patreon reconciliation, and
             // hydration all operate on that one pass's list, and only changed story documents are
-            // written back. Phase timings below are the R30 startup evidence.
+            // written back. Phase timings below are the startup evidence.
             synchronized(storage) {
                 val startedAt = System.currentTimeMillis()
                 val load = storage.loadLibraryForStartup()

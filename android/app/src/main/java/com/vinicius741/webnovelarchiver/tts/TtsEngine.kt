@@ -35,7 +35,7 @@ class TtsEngine(
     /** Generated chapter audio; chapters play only from it. */
     private val narration: NarrationCoordinator? = null,
     /**
-     * Coroutine scope that owns all TTS state mutations (R8). Output callbacks and the public
+     * Coroutine scope that owns all TTS state mutations. Output callbacks and the public
      * control methods (play/pause/next/...) are routed through [stateMutex] on this scope's
      * dispatcher, so storage reads/writes and playback continuation never race regardless of which
      * thread the audio or the Android TTS engine invokes a callback from.
@@ -133,10 +133,9 @@ class TtsEngine(
     }
 
     /**
-     * Begin narration at a specific chunk index — used by the reader's tap-to-start-from-paragraph
-     * (parity gap 3). [chunkIndex] maps 1:1 to a `data-tts-group` in the annotated reader HTML, and
-     * the chunk list produced here is byte-for-byte aligned with the Reader annotation preparation
-     * path (both reuse the same grouping logic). Out-of-range indices are clamped.
+     * Begins narration at [chunkIndex], for the reader's tap-to-start-from-paragraph. The index maps 1:1
+     * to a `data-tts-group` in the annotated reader HTML because both use the same grouping logic.
+     * Out-of-range indices are clamped.
      */
     fun playFromChunk(
         story: Story,
@@ -673,7 +672,7 @@ class TtsEngine(
                 val failure = outcome.exceptionOrNull()
                 val result = outcome.getOrNull()
                 when {
-                    // R16: every failure — thrown, or a next chapter that exists but cannot be
+                    // Every failure — thrown, or a next chapter that exists but cannot be
                     // played yet (e.g. still downloading) — keeps the resumable session and
                     // position; only a genuine end of story clears them below.
                     failure != null ->

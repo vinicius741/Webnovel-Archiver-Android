@@ -52,7 +52,7 @@ class EpubEngine(
         progress: (EpubProgress) -> Unit = {},
     ): List<EpubResult> =
         withContext(Dispatchers.IO) {
-            // R25: availability from file metadata, not by reading every chapter's full HTML just
+            // Availability from file metadata, not by reading every chapter's full HTML just
             // to test for null.
             val available = chapters.filter { it.content != null || storage.chapterAvailable(it) }
             if (available.isEmpty()) error("No downloaded chapters available")
@@ -72,7 +72,7 @@ class EpubEngine(
                     .mapIndexed { index, chapter ->
                         chapter.id to (originalChapterNumbers?.getOrNull(index) ?: (index + 1))
                     }.toMap()
-            // R25: the cover is resolved exactly once per generation (local AI cover, else one
+            // The cover is resolved exactly once per generation (local AI cover, else one
             // network fetch) and its bytes are reused by every volume.
             val coverAsset =
                 if (chaptersOnly) {
@@ -148,7 +148,7 @@ class EpubEngine(
             entry(zip, "OEBPS/toc.xhtml", EpubContent.tableOfContents(chapters))
         }
         chapters.forEachIndexed { i, chapter ->
-            // R25: a chapter that went missing between planning and writing is an explicit
+            // A chapter that went missing between planning and writing is an explicit
             // failure — the streamed temp file is discarded, never a blank chapter in the ZIP.
             val html =
                 storage.readChapter(chapter)
