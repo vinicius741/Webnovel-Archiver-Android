@@ -195,7 +195,7 @@ internal fun findScrollView(root: View): ScrollView? {
 
 /**
  * Recursively stops loading, clears history/state, detaches, and destroys every [android.webkit.WebView]
- * in the [root] tree (R9). Called before `removeAllViews()` on navigation so Reader/Browser WebViews
+ * in the [root] tree. Called before `removeAllViews()` on navigation so Reader/Browser WebViews
  * don't outlive their screen and leak activity references, network work, or JS state.
  */
 private fun ScreenHost.appBar(

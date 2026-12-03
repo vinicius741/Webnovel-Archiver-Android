@@ -14,7 +14,7 @@ import com.vinicius741.webnovelarchiver.ui.toast
 internal fun ScreenHost.resetSourceWebSessions(sources: List<SourceProvider>) {
     CloudflareWebViewSolver.destroySessions()
     WebStorage.getInstance().deleteAllData()
-    // R18: the shared WebView HTTP cache outlives the teardown above; clearCache(true) on a
+    // The shared WebView HTTP cache outlives the teardown above; clearCache(true) on a
     // throwaway WebView acts on the app-wide cache, not this instance.
     runCatching { WebViewSafety.destroyAndClearSharedCache(WebView(app)) }
     val sourceUrls = sources.map { it.baseUrl }

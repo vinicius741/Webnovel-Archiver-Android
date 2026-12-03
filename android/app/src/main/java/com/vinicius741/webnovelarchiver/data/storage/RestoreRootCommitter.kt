@@ -41,7 +41,7 @@ internal class RestoreRootCommitter(
     }
 
     fun commit(source: File) {
-        // R07: the durable phase journal makes a process death between root moves recoverable at
+        // The durable phase journal makes a process death between root moves recoverable at
         // the next startup; it is cleared only once the swap (including snapshot cleanup) returned.
         check(!snapshot.exists() && !journal.exists()) {
             "A previous restore still requires recovery"

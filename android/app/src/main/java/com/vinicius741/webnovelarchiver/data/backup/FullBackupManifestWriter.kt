@@ -52,7 +52,7 @@ object FullBackupManifestWriter {
         // Generated AI covers at the story's own relative aiCoverPath, so the ZIP layout matches the
         // on-disk covers/ tree. Optional on restore: stories fall back to the source cover URL.
         writeStoryPaths(json, "coverFiles", content.coverFiles.map { it.storyId to it.path })
-        // R10: content the library reports as available but that could not be found at export
+        // Content the library reports as available but that could not be found at export
         // time. Version 2 restore also uses the chapter entries to leave those chapters out of
         // the derived chapter index.
         json.name("missingContent").beginArray()

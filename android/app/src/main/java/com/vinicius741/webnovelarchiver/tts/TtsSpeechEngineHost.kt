@@ -177,7 +177,7 @@ internal class TtsSpeechEngineHost(
         }
     }
 
-    /** R16: a callback that never arrives surfaces as a recoverable error, not silent pending playback. */
+    /** A callback that never arrives surfaces as a recoverable error, not silent pending playback. */
     fun watchInit() {
         initWatchdog?.cancel()
         val timeout = if (isBuiltin) MODEL_LOAD_TIMEOUT_MS else INIT_WATCHDOG_TIMEOUT_MS

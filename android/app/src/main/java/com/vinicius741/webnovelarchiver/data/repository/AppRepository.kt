@@ -116,7 +116,6 @@ class AppRepository private constructor(
 
     private val requiredStorage: AppStorage get() = storage
 
-    /** Runs a persistence mutation on the I/O dispatcher under the repository's shared lock. */
     internal suspend fun <T> storageTransaction(block: () -> T): T = withContext(ioDispatcher) { synchronized(transactionLock, block) }
 
     /**
@@ -124,11 +123,11 @@ class AppRepository private constructor(
      * they bump the generation; long-running network work captures it at start and rechecks at
      * commit, rejecting results that belong to an obsolete library.
      */
-    private val libraryGeneration =
+    private val generationCounter =
         java.util.concurrent.atomic
             .AtomicLong(0)
 
-    fun libraryGeneration(): Long = libraryGeneration.get()
+    fun libraryGeneration(): Long = generationCounter.get()
 
     /**
      * Immutable published view of library + queue. UI reads ([library], [story], [queue]) take this
@@ -320,13 +319,10 @@ class AppRepository private constructor(
     /** The story's source URL from the published state, without copying its chapter list. */
     internal fun storySourceUrl(id: String): String? = published.libraryById[id]?.sourceUrl
 
-    /** Cached library snapshot, served from the lock-free published state. */
     fun library(): List<Story> = published.library.map(StoryMutations::snapshot)
 
-    /** Cached queue snapshot. */
     fun queue(): List<DownloadJob> = published.queue.map(::snapshotJob)
 
-    /** Single-story lookup by id, from the lock-free published state (never waits on storage I/O). */
     fun story(id: String): Story? = published.libraryById[id]?.let(StoryMutations::snapshot)
 
     /**
@@ -339,7 +335,6 @@ class AppRepository private constructor(
     /** [story] without the deep copy; the read-only contract of [readOnlyLibrary] applies. */
     fun readOnlyStory(id: String): Story? = published.libraryById[id]
 
-    /** Adds or replaces one story without rebuilding/re-parsing the rest of the library. */
     suspend fun addOrUpdateStory(story: Story) = upsertStory(story)
 
     /** One cached settings document as callers see it: defensive-copy reads and transactional saves. */
@@ -450,9 +445,8 @@ class AppRepository private constructor(
             }
         }
 
-    /** Invalidates in-flight library-scoped work; called by clear/restore/import. */
     internal fun invalidateLibraryGeneration() {
-        libraryGeneration.incrementAndGet()
+        generationCounter.incrementAndGet()
     }
 
     suspend fun saveDisplayPreferences(preferences: DisplayPreferences) =
@@ -490,7 +484,6 @@ class AppRepository private constructor(
         block: (Story) -> Story?,
     ): Story? = updateStory(storyId) { latest -> latest?.let(block) }
 
-    /** Commits only generated EPUB pointers, retaining chapters/bookmarks/sync metadata. */
     suspend fun markEpubGenerated(
         storyId: String,
         paths: List<String>,
@@ -510,13 +503,10 @@ class AppRepository private constructor(
         config: EpubConfig,
     ): Story? = updateExistingStory(storyId) { StoryMutations.setEpubConfig(it, config) }
 
-    /** Stores a generated AI synopsis and switches the story to display it. */
     suspend fun setAiDescription(
         storyId: String,
         description: String,
     ): Story? = updateExistingStory(storyId) { StoryMutations.setAiDescription(it, description) }
-
-    // Cover-art transactions live in AppRepositoryCovers.kt as extensions sharing this storage monitor.
 
     /** Flips which synopsis (source vs AI) the Details screen displays; no-op before one exists. */
     suspend fun setShowAiDescription(
@@ -530,13 +520,11 @@ class AppRepository private constructor(
         indices: List<Int>?,
     ): Story? = updateExistingStory(storyId) { StoryMutations.setAiContextChapters(it, indices) }
 
-    /** Updates references after missing EPUB files are detected, retaining unrelated story state. */
     suspend fun retainEpubPaths(
         storyId: String,
         paths: List<String>,
     ): Story? = updateExistingStory(storyId) { StoryMutations.retainEpubPaths(it, paths) }
 
-    /** Commits one downloaded chapter against the latest post-sync chapter list. */
     suspend fun markChapterDownloaded(
         storyId: String,
         chapterId: String,
@@ -567,7 +555,7 @@ class AppRepository private constructor(
         startedGeneration: Long,
     ): ChapterCommit =
         storageTransaction {
-            if (startedGeneration != libraryGeneration.get()) return@storageTransaction ChapterCommit.SKIPPED
+            if (startedGeneration != generationCounter.get()) return@storageTransaction ChapterCommit.SKIPPED
             requireLocked()
             val stillActive = queueJobs.any { it.id == job.id && it.status == DownloadJobStatus.Downloading.wire }
             if (!stillActive) return@storageTransaction ChapterCommit.SKIPPED
@@ -604,12 +592,12 @@ class AppRepository private constructor(
     suspend fun commitSyncedStory(
         story: Story,
         metricSnapshot: StoryMetricSnapshot? = null,
-        startedGeneration: Long = libraryGeneration.get(),
+        startedGeneration: Long = generationCounter.get(),
         requireExisting: Boolean = false,
         merge: (Story?) -> Story = { story },
     ): Story =
         storageTransaction {
-            check(startedGeneration == libraryGeneration.get()) {
+            check(startedGeneration == generationCounter.get()) {
                 "Library was replaced while this sync was running; discarding its result"
             }
             val current = storyForWriteLocked(story.id)

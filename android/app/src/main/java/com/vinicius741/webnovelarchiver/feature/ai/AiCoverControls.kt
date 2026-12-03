@@ -77,7 +77,7 @@ private fun ScreenHost.addAiNewCoverCard(
                 )
                 addView(makeBadge(context, "New", colors.primaryContainer, colors.onPrimaryContainer))
             }
-            // R24: the preview bitmap is decoded off main, sampled to preview size, with a
+            // The preview bitmap is decoded off main, sampled to preview size, with a
             // dimension sanity check before any large allocation.
             val previewSlot = LinearLayout(context).apply { orientation = LinearLayout.VERTICAL }
             addView(previewSlot)

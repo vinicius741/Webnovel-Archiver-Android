@@ -7,7 +7,7 @@ package com.vinicius741.webnovelarchiver.perf
  * allocation is the detail map, which is small and short-lived.
  */
 object PerfInstrumentation {
-    /** Phases come from AppContainer's R30 startup-pass timing; emitted even before session start. */
+    /** Phases come from AppContainer's startup-pass timing; emitted even before session start. */
     fun recordStartupPass(
         stories: Int,
         changed: Int,

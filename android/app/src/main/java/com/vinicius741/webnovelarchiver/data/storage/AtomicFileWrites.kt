@@ -127,7 +127,7 @@ object AtomicFileWrites {
 
     /**
      * Copies [source] onto [destination] through the same temp + fsync + rename commit, so a
-     * failed copy can never leave a half-written destination (R06; used by archive chapter copies).
+     * failed copy can never leave a half-written destination.
      */
     fun copyAtomically(
         source: File,

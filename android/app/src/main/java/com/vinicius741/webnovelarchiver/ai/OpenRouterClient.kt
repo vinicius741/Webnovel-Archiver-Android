@@ -203,7 +203,7 @@ class OpenRouterClient(
                 .header("Authorization", "Bearer $apiKey")
                 .post(body.toString().toRequestBody(JSON))
                 .build()
-        // R24: image JSON carries base64 bytes; give it the deliberately larger body budget.
+        // Image JSON carries base64 bytes; give it the deliberately larger body budget.
         return execute(request, MAX_IMAGE_JSON_BODY_BYTES) { responseJson, httpCode ->
             if (httpCode != 200) throw imageFailure(responseJson, httpCode, model)
             parseImage(responseJson, model)
