@@ -1,10 +1,11 @@
-// DownloadStatus entries stay lowercase on purpose: Gson serializes the enum by its name() into the
-// persisted Story JSON, and renaming them (e.g. to IDLE) would break existing on-disk libraries and
-// backups. Mirrors the wire-string compat approach used by DownloadJobStatus.
 @file:Suppress("EnumNaming", "ktlint:standard:enum-entry-name-case")
 
 package com.vinicius741.webnovelarchiver.domain.model
 
+/**
+ * Entries stay lowercase on purpose: Gson serializes the enum by its name() into the persisted Story
+ * JSON, so renaming one (e.g. to IDLE) would break existing on-disk libraries and backups.
+ */
 enum class DownloadStatus {
     idle,
     downloading,
@@ -58,9 +59,8 @@ data class SourceSyncState(
 )
 
 /**
- * Typed lifecycle state for a [DownloadJob] (Reliability R4). The [wire] string preserves the
- * lowercase on-disk/JSON form used historically, so existing `download_queue.json` files and JSON
- * backups keep deserializing. [parse] tolerates any legacy value by mapping unknowns to [Failed].
+ * Lifecycle state of a [DownloadJob]. [wire] is the lowercase string persisted in `download_queue.json`
+ * and JSON backups; [parse] maps any unknown value to [Failed] so old files keep loading.
  */
 enum class DownloadJobStatus(
     val wire: String,
@@ -76,16 +76,9 @@ enum class DownloadJobStatus(
     companion object {
         fun parse(value: String?): DownloadJobStatus = values().firstOrNull { it.wire == value } ?: Failed
 
-        /** All wire strings — used by Gson to serialize/parse the legacy string field. */
         val wires: Set<String> = values().map { it.wire }.toSet()
-
-        /** Wire strings for jobs that count as "in progress" (queued or actively downloading). */
         val activeWires: Set<String> = setOf(Pending.wire, Downloading.wire)
-
-        /** Wire strings for jobs the user can still cancel (not yet terminal). */
         val cancellableWires: Set<String> = setOf(Pending.wire, Downloading.wire, Paused.wire)
-
-        /** Wire strings for terminal jobs (no further lifecycle moves). */
         val terminalWires: Set<String> = setOf(Completed.wire, Failed.wire, Cancelled.wire)
     }
 }
@@ -122,14 +115,12 @@ data class EpubConfig(
     val maxChaptersPerEpub: Int = 150,
     val rangeStart: Int = 1,
     val rangeEnd: Int = 1,
-    // SerializedName keeps the historical "startAfterBookmark" JSON key so existing on-disk configs
-    // and backups keep deserializing after the field was renamed to reflect its new "start at the
-    // bookmark" (include, not skip) semantics.
+    // The JSON key keeps its old name: existing on-disk configs and backups still use it, and the field
+    // was renamed when the semantics changed from "start after" to "start at" (include) the bookmark.
     @com.google.gson.annotations.SerializedName("startAfterBookmark")
     val startAtBookmark: Boolean = false,
-    // Produce an EPUB containing only chapter text: drop the cover image, cover page, description/tags
-    // page, and the human-readable Table of Contents. The EPUB-2 NCX (toc.ncx) is still emitted so
-    // <spine toc="ncx"> stays valid. Defaults to false so existing on-disk configs keep all front matter.
+    // Drops cover image, cover page, description/tags page and visible table of contents. toc.ncx is still
+    // emitted because <spine toc="ncx"> must stay valid.
     val chaptersOnly: Boolean = false,
 ) {
     companion object {

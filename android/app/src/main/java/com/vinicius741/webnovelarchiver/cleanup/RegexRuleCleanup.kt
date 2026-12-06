@@ -39,7 +39,7 @@ object RegexRuleCleanup {
                 }
         return { input ->
             compiled.fold(input) { text, (regex, rule) ->
-                // R19: recheck the breaker per application so a rule disabled after this runner
+                // Recheck the breaker per application so a rule disabled after this runner
                 // was created stops applying to later invocations (TTS/reader reuse runners).
                 if (RegexCircuitBreaker.isDisabled(rule)) {
                     Timber.d("Regex cleanup rule '%s' skipped by circuit breaker", rule.name)
@@ -168,7 +168,7 @@ object RegexRuleCleanup {
             runCatching {
                 Regex(normalizedPattern, regexOptions(normalizedFlags))
             }.getOrNull() ?: return null
-        // R19: bound editor preview work — a keystroke-time preview never matches an unbounded sample.
+        // Bound editor preview work — a keystroke-time preview never matches an unbounded sample.
         val bounded = sampleInput.take(MAX_PREVIEW_INPUT_CHARS)
         return compiled.replace(bounded, "")
     }

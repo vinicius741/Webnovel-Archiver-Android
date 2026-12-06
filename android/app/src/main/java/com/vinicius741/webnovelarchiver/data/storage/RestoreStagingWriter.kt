@@ -126,7 +126,7 @@ internal class RestoreStagingWriter(
             .value(
                 "ttsSession",
             )?.let { writeEnvelope(File(root, "tts_session.json"), normalize<TtsSession>(it, TtsSession::class.java)) }
-        // R11: per-story resume positions; older backups omit the key and restore with an empty map.
+        // Per-story resume positions; older backups omit the key and restore with an empty map.
         payload.value("ttsPositions")?.let {
             val positions =
                 normalize<MutableMap<String, TtsStoryPosition>>(

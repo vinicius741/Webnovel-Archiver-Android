@@ -82,7 +82,7 @@ internal fun ScreenHost.showRegexRuleDialog(
         }
     view.addItem(previewOutput, "After")
 
-    // R19: preview matching runs off main (bounded input), and a newer keystroke discards the
+    // Preview matching runs off main (bounded input), and a newer keystroke discards the
     // stale result instead of letting a slow pattern jank or overwrite the editor.
     var previewGeneration = 0
 

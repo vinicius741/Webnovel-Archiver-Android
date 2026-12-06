@@ -8,7 +8,7 @@ object LocalDiagnostics {
     const val MAX_EVENTS = 200
     private val events = ArrayDeque<DiagnosticEvent>(MAX_EVENTS)
 
-    // R30: operation timings are INFO-level and high-frequency (queue_save, reader_prepare);
+    // Operation timings are INFO-level and high-frequency (queue_save, reader_prepare);
     // a separate small ring keeps them from evicting genuine warnings before an export.
     const val MAX_OPERATION_EVENTS = 50
     private val operations = ArrayDeque<DiagnosticEvent>(MAX_OPERATION_EVENTS)

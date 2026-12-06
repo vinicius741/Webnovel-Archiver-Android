@@ -133,7 +133,7 @@ class DownloadEngine(
 
     /*
      * Queue controls. Each is a suspend operation that persists one durable transaction on the
-     * repository's I/O path (R01/R02): UI and service callers launch them off the main thread, and
+     * repository's I/O path: UI and service callers launch them off the main thread, and
      * every grouped action (pause/resume/cancel/remove per story) saves + publishes exactly once.
      */
 
@@ -285,7 +285,7 @@ class DownloadEngine(
     private suspend fun processJob(job: DownloadJob) {
         emitProgress(job, repository.queue())
         var providerName: String? = null
-        // R05: remember the library this work belongs to; a clear/restore mid-download rejects it.
+        // Remember the library this work belongs to; a clear/restore mid-download rejects it.
         val startedGeneration = repository.libraryGeneration()
         try {
             val storyUrl = repository.storySourceUrl(job.storyId) ?: error("Story not found")
