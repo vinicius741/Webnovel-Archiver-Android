@@ -96,8 +96,6 @@ class LibraryReadsTest {
 
         override fun stories(): List<Story> = stories.values.toList()
 
-        override fun story(id: String): Story? = stories[id]
-
         override fun addOrUpdateStory(story: Story) {
             stories[story.id] = story
         }
