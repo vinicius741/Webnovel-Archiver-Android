@@ -12,6 +12,8 @@ import org.junit.runner.RunWith
 import java.io.File
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
+import java.util.concurrent.Executors
+import java.util.concurrent.TimeUnit
 import kotlin.math.PI
 import kotlin.math.log10
 import kotlin.math.sin
@@ -40,6 +42,21 @@ class AacNarrationCodecDeviceTest {
             assertTrue("rate $rate: SNR ${snr(x, y)} dB", snr(x, y) > 15.0)
             val level = rms(y) / rms(x)
             assertTrue("rate $rate: level $level", level in 0.9..1.1)
+        }
+    }
+
+    /** The generator encodes clips on two threads at once; each must come out as it does alone. */
+    @Test
+    fun clipsEncodedAtOnceMatchClipsEncodedAlone() {
+        val clips = (1..12).map { TtsPcmClip(24_000, speechLike(24_000, seconds = 0.4 * it)) }
+        val alone = clips.map { NarrationClipFormat.write(codec.encode(it)!!) }
+        val threads = Executors.newFixedThreadPool(2)
+        try {
+            val fresh = AacNarrationCodec()
+            val atOnce = clips.map { clip -> threads.submit<ByteArray> { NarrationClipFormat.write(fresh.encode(clip)!!) } }
+            alone.zip(atOnce).forEach { (expected, actual) -> assertArrayEquals(expected, actual.get(30, TimeUnit.SECONDS)) }
+        } finally {
+            threads.shutdownNow()
         }
     }
 

@@ -238,12 +238,17 @@ class PdfOcrCache(
         private val dir: File,
     ) {
         /** Page [index]'s saved text, or null when it has not been recognized yet. */
-        fun page(index: Int): String? = File(dir, "$index.txt").takeIf { it.isFile }?.readText()
+        fun page(index: Int): String? = File(dir, "$index.v2.txt").takeIf { it.isFile }?.readText()
+
+        fun legacyPage(index: Int): String? = File(dir, "$index.txt").takeIf { it.isFile }?.readText()
 
         fun save(
             index: Int,
             text: String,
-        ) = write(index, "txt", text)
+        ) {
+            write(index, "v2.txt", text)
+            File(dir, "$index.txt").delete()
+        }
 
         /**
          * Where page [index]'s recognized lines are, for finding its pictures; null when they were not

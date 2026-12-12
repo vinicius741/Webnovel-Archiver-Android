@@ -329,7 +329,7 @@ class LocalNovelReader(
             pdf.pictures(file, candidates, ::boxes) { done ->
                 progress("Finding pictures in \"$name\": page $done of ${candidates.size}")
             }
-        val text = PdfTextReflow.reflow(pages, pictures)
+        val text = PdfTextReflow.reflow(pages, pictures, ::boxes)
         check(LocalTextChapters.hasText(text)) { "No text found in this PDF." }
         return textBook(
             text,
@@ -390,7 +390,7 @@ class LocalNovelReader(
                     .map { index ->
                         if (index !in recognize) return@map layer?.getOrNull(index).orEmpty()
                         done++
-                        val text = saved.page(index)
+                        val text = saved.page(index) ?: migratePage(saved, file, index)
                         if (text != null) {
                             saved.boxes(index)?.let { boxes[index] = it } ?: run {
                                 // An older recognition: find out whether the page may hold a picture before reading it again.
@@ -430,6 +430,22 @@ class LocalNovelReader(
                     }
             }
         return RecognizedPages(texts, boxes)
+    }
+
+    private fun migratePage(
+        saved: PdfOcrCache.Pages,
+        file: File,
+        index: Int,
+    ): String? {
+        val text = saved.legacyPage(index) ?: return null
+        val boxes = saved.boxes(index).orEmpty()
+        val lines = text.lineSequence().count { it.isNotBlank() }
+        if (index > 0 && boxes.size > lines) {
+            val pictures = pdf.pictures(file, listOf(index), { boxes })[index].orEmpty()
+            if (pictures.size > 1 && boxes.count { !PdfPictures.insidePicture(it, pictures) } > lines) return null
+        }
+        saved.save(index, text)
+        return text
     }
 
     private fun textBook(

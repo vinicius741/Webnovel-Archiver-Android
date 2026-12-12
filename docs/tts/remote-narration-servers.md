@@ -74,6 +74,9 @@ instead of the phone. The app writes the clips into the same chapter packs, so p
 - OpenVINO keeps buffers sized for the longest sentence it has run (up to 3.4 GB). The server releases
   them after the last running sentence through a C++ symbol inside the C handle. It does this only on
   the OpenVINO release whose handle layout was checked; a version bump silently keeps the memory held.
+- OpenVINO and oneDNN also cache compiled code per sentence length, which once grew the worker to its
+  5.3 GB limit. Keep `CPU_RUNTIME_CACHE_CAPACITY=0` and the `ONEDNN_PRIMITIVE_CACHE_CAPACITY` cap: they
+  hold it near 1.8 GB at the same speed on Bazzite (not measured on the Mac).
 - A sentence whose audio contains NaN fails. It must never be written as silence.
 - If the fast path is missing or fails to load, the server logs why and uses the normal path.
   `--no-fast` turns it off.

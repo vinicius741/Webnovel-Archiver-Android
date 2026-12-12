@@ -28,11 +28,11 @@ folders.
   (`PdfPictures`). The page's text lines are blanked out first: OCR line boxes on scanned pages
   (saved beside the text as `<page>.boxes`), else the text layer's bounds, else none. Ink left over
   forms blocks; a block that is big and solid enough, and holds a band of ink taller than a line of
-  text, is a picture, trimmed to that band so paragraphs beside it are cut off. The page's words stay
-  text for the reader and TTS; a marker line (`LocalTextChapters.imageMarker`, with the box) follows
-  the page's last paragraph and becomes just that part of the page, rendered as a JPEG, when the
-  chapter is read. On a newly recognized scan, lines read from inside a picture are left out. Markers
-  never count as text, so chapter IDs and titles do not change.
+  text, is a picture. Blank rows in the original page separate stacked pictures. When line positions
+  match the text, the reader places the crops around the intervening words. Otherwise it keeps the
+  words and puts the pictures after the page's text. Each marker becomes a JPEG crop when the chapter
+  is downloaded. OCR skips words inside pictures. On reimport, the app checks older OCR results for
+  missing lines on pages with multiple pictures and recognizes those pages again if needed.
 
 ## Known limits (accepted)
 
