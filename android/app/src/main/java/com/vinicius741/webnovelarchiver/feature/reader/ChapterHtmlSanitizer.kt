@@ -1,6 +1,7 @@
 package com.vinicius741.webnovelarchiver.feature.reader
 
 import org.jsoup.Jsoup
+import org.jsoup.nodes.Document
 import org.jsoup.safety.Cleaner
 import org.jsoup.safety.Safelist
 import java.util.Locale
@@ -57,14 +58,20 @@ object ChapterHtmlSanitizer {
     /** Cleans [html] of all active content, returning safe body HTML for the reader WebView. */
     fun sanitize(html: String): String {
         if (html.isBlank()) return ""
-        // Parse as a body fragment and clean directly on the DOM to avoid re-parsing large inline images.
-        val cleaned = Cleaner(safelist).clean(Jsoup.parseBodyFragment(html))
+        return sanitize(Jsoup.parseBodyFragment(html)) { it }
+    }
+
+    internal fun sanitize(
+        document: Document,
+        imageSource: (String) -> String,
+    ): String {
+        val cleaned = Cleaner(safelist).clean(document)
         // Keep only substantial base64 raster image data: URLs; tiny placeholders (forum smilies) and
         // non-raster types (SVG, HTML) lose their src so alt text shows safely instead.
         cleaned.body().select("img[src]").forEach { img ->
             val src = img.attr("src").trim { it <= ' ' }
             if (src.startsWith("data:", ignoreCase = true)) {
-                if (isAllowedInlineImage(src)) img.attr("src", src) else img.removeAttr("src")
+                if (isAllowedInlineImage(src)) img.attr("src", imageSource(src)) else img.removeAttr("src")
             }
         }
         return cleaned.body().html()

@@ -162,5 +162,7 @@ private class ReleaseLogTree : Timber.Tree() {
     }
 }
 
+internal val Context.readerDocuments get() = appContainer.readerDocuments
+
 val Context.appContainer: AppContainer
     get() = (applicationContext as WebnovelArchiverApp).container
