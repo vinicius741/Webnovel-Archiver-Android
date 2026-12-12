@@ -203,6 +203,17 @@ tasks.register('releaseCheck') {
     dependsOn 'ci', 'checkKotlinFileSize', 'lintDebug'
 }
 
+// The architecture tests read repository files that are not compile inputs (instruction text, docs, build and
+// CI files, hooks). Declare them so a cached test result never hides a change to one of them.
+tasks.withType(Test).configureEach {
+    inputs.files(fileTree(rootDir.parentFile) {
+        include '*.md', 'docs/**', '.agents/**', 'design/**/*.md', '.github/workflows/**', '.claude/settings.json',
+            '.claude/hooks/**', 'android/**/AGENTS.md', 'android/gradlew', 'android/app/*.gradle', 'android/app/*.yml',
+            'android/app/*.xml', 'android/app/*.pro', 'android/app/gradle.lockfile'
+        exclude '**/build/**', '**/.gradle/**', '**/node_modules/**'
+    }).withPathSensitivity(PathSensitivity.RELATIVE).withPropertyName('repoTextInputs')
+}
+
 dependencies {
     implementation 'androidx.core:core-ktx:1.19.1'
     implementation 'androidx.activity:activity-ktx:1.13.0'

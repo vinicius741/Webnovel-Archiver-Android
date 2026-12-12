@@ -38,6 +38,11 @@ jobs:
 
       - uses: gradle/actions/setup-gradle@v4
 
+      - name: Script and hook tests
+        run: |
+          python3 -m unittest discover -s scripts/tests
+          (cd scripts/perf && python3 -m unittest discover -s tests)
+
       - name: Run quality gate
         run: >-
           android/gradlew -p android :app:lintKotlin :app:releaseCheck
