@@ -11,8 +11,10 @@ import kotlinx.coroutines.CancellationException
 import org.jsoup.Jsoup
 import timber.log.Timber
 import java.io.ByteArrayInputStream
+import java.io.ByteArrayOutputStream
 import java.io.File
 import java.io.IOException
+import java.util.zip.ZipEntry
 import java.util.zip.ZipException
 import java.util.zip.ZipFile
 
@@ -272,18 +274,28 @@ class LocalNovelReader(
     /** [copy] is asked again for each chapter: the cached copy may be evicted and recreated meanwhile. */
     private fun epub(copy: () -> File): ParsedBook =
         ZipFile(copy()).use { zip ->
-            val read = zipReader(zip)
-            val book = EpubParsing.readPackage(read)
-            val plans = EpubParsing.planChapters(book) { path -> EpubParsing.docInfo(read(path)?.toString(Charsets.UTF_8).orEmpty()) }
+            val entries = ZipEntries(zip)
+            val book = EpubParsing.readPackage { path -> entries.read(path) }
+            val plans =
+                EpubParsing.planChapters(book) { path ->
+                    EpubParsing.docInfo(entries.read(path)?.toString(Charsets.UTF_8).orEmpty())
+                }
             val cover =
-                book.coverPath?.let { path -> read(path)?.let { bytes -> CoverImage(bytes, path.substringAfterLast('.', "jpg")) } }
+                book.coverPath?.let { path ->
+                    entries.read(path, EpubParsing.MAX_IMAGE_BYTES)?.let { bytes -> CoverImage(bytes, path.substringAfterLast('.', "jpg")) }
+                }
             ParsedBook(
                 chapters =
                     plans.map { plan ->
                         BookChapter(plan.title, plan.key) {
                             ZipFile(copy()).use { reopened ->
-                                val reread = zipReader(reopened)
-                                EpubParsing.chapterHtml(plan) { path -> reread(path)?.toString(Charsets.UTF_8) }
+                                val reopenedEntries = ZipEntries(reopened)
+                                val readImage: (String) -> ByteArray? = { path ->
+                                    reopenedEntries.read(path, EpubParsing.MAX_IMAGE_BYTES)
+                                }
+                                EpubParsing.chapterHtml(plan, image = readImage) { path ->
+                                    reopenedEntries.read(path)?.toString(Charsets.UTF_8)
+                                }
                             }
                         }
                     },
@@ -301,9 +313,22 @@ class LocalNovelReader(
         val file = copy()
         val layer = if (pdf.supported) pdf.text(file) else null
         val pages = if (layer != null && !PdfOcrPlanning.isScan(layer)) layer else recognizedPages(name, file, layer, progress)
-        val text = PdfTextReflow.reflow(pages)
-        check(text.isNotBlank()) { "No text found in this PDF." }
-        return textBook(text, markdown = false, cover = { pdf.firstPageImage(copy())?.let { CoverImage(it, "jpg") } })
+        check(pages.any { it.isNotBlank() }) { "No text found in this PDF." }
+        val candidates = PdfIllustrations.candidates(pages)
+        val illustrations =
+            PdfIllustrations.pick(
+                pdf.inkShares(file, candidates) { done ->
+                    progress("Checking pictures in \"$name\": page $done of ${candidates.size}")
+                },
+            )
+        val text = PdfTextReflow.reflow(pages, illustrations)
+        check(LocalTextChapters.hasText(text)) { "No text found in this PDF." }
+        return textBook(
+            text,
+            markdown = false,
+            cover = { pdf.firstPageImage(copy())?.let { CoverImage(it, "jpg") } },
+            pageImages = { pageList -> pdf.pageImages(copy(), pageList).mapValues { (_, bytes) -> dataUrl("image/jpeg", bytes) } },
+        )
     }
 
     /** Pages whose text was recognized before come from [ocr]; each newly recognized page is saved there at once. */
@@ -339,11 +364,16 @@ class LocalNovelReader(
         text: String,
         markdown: Boolean,
         cover: () -> CoverImage? = { null },
+        pageImages: (List<Int>) -> Map<Int, String> = { emptyMap() },
     ): ParsedBook =
         ParsedBook(
             chapters =
                 LocalTextChapters.split(text, markdown).map { chapter ->
-                    BookChapter(chapter.title, chapter.key) { LocalTextChapters.toHtml(chapter.body, markdown) }
+                    BookChapter(chapter.title, chapter.key) {
+                        val pages = LocalTextChapters.markerPages(chapter.body)
+                        val images = if (pages.isEmpty()) emptyMap() else pageImages(pages)
+                        LocalTextChapters.toHtml(chapter.body, markdown) { page -> images[page] }
+                    }
                 },
             metadata = null,
             cover = cover,
@@ -455,6 +485,7 @@ class LocalNovelReader(
         const val LOAD_FACTOR = 0.75f
         const val DETAILS_FILE = "details.json"
         const val CHARSET_SNIFF_BYTES = 1024
+        const val ZIP_BUFFER_BYTES = 16 * 1024
         const val ROOT_LISTING = "\u0000root"
         const val LISTING_TTL_NANOS = 10_000_000_000L
         const val NANOS_PER_MILLI = 1_000_000L
@@ -462,11 +493,36 @@ class LocalNovelReader(
         val IMAGE_EXTENSIONS = setOf("jpg", "jpeg", "png", "webp", "gif")
 
         /** Zip entries by path, falling back to a case-insensitive match (some EPUBs disagree with their manifest). */
-        fun zipReader(zip: ZipFile): (String) -> ByteArray? {
-            val byLowercase by lazy { zip.entries().asSequence().associateBy { it.name.lowercase() } }
-            return { path ->
-                val entry = zip.getEntry(path) ?: byLowercase[path.lowercase()]
-                entry?.let { zip.getInputStream(it).use { input -> input.readBytes() } }
+        private class ZipEntries(
+            private val zip: ZipFile,
+        ) {
+            private val byLowercase by lazy { zip.entries().asSequence().associateBy { it.name.lowercase() } }
+
+            fun read(
+                path: String,
+                maxBytes: Int = Int.MAX_VALUE,
+            ): ByteArray? {
+                val entry = zip.getEntry(path) ?: byLowercase[path.lowercase()] ?: return null
+                return readBounded(entry, maxBytes)
+            }
+
+            private fun readBounded(
+                entry: ZipEntry,
+                maxBytes: Int,
+            ): ByteArray? {
+                if (entry.size > maxBytes) return null
+                zip.getInputStream(entry).use { input ->
+                    val out = ByteArrayOutputStream()
+                    val buffer = ByteArray(ZIP_BUFFER_BYTES)
+                    var total = 0
+                    while (true) {
+                        val count = input.read(buffer)
+                        if (count < 0) return out.toByteArray()
+                        total += count
+                        if (total > maxBytes) return null
+                        out.write(buffer, 0, count)
+                    }
+                }
             }
         }
 

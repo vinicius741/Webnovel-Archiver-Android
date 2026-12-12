@@ -87,4 +87,58 @@ class EpubParsingTest {
         assertTrue(part.contains("Opening.") && !part.contains("One."))
         assertTrue(chapter.contains("One.") && !chapter.contains("Opening."))
     }
+
+    @Test
+    fun picturesAreKeptInsideTheChapter() {
+        val html =
+            "<p>Before.</p><p><img src=\"../images/a.png\" alt=\"A\"/></p>" +
+                "<svg xmlns:xlink=\"http://www.w3.org/1999/xlink\"><image xlink:href=\"../images/b.jpg\"/></svg>" +
+                "<img src=\"missing.png\"/><img src=\"https://example.com/remote.png\"/>"
+        val bytes = mapOf("OEBPS/images/a.png" to byteArrayOf(1, 2), "OEBPS/images/b.jpg" to byteArrayOf(3))
+
+        val inlined =
+            EpubParsing.chapterHtml(
+                EpubChapterPlan("One", "c1", listOf(EpubSegment("OEBPS/text/c1.xhtml"))),
+                { bytes[it] },
+            ) { html }
+
+        assertTrue(inlined.contains("src=\"data:image/png;base64,AQI=\""))
+        assertTrue(inlined.contains("src=\"data:image/jpeg;base64,Aw==\""))
+        assertFalse(inlined.contains("missing.png") || inlined.contains("example.com") || inlined.contains("<svg"))
+    }
+
+    @Test
+    fun dropsSvgOversizedEmptyAndProtocolRelativePicturesAndHandlesNestedSvgs() {
+        val inlineSvg = "data:image/svg+xml;base64," + "A".repeat(128)
+        val oversizedInline = "data:image/png;base64," + "A".repeat((EpubParsing.MAX_IMAGE_BYTES * 4 / 3) + 16)
+        val html =
+            "<figure><img src=\"../images/a.png\"/><figcaption>Map</figcaption></figure>" +
+                "<img src=\"../images/vec.svg\"/><img src=\"$inlineSvg\"/>" +
+                "<img src=\"$oversizedInline\"/><img src=\"../images/huge.jpg\"/>" +
+                "<img src=\"../images/empty.png\"/><img src=\"//cdn.example.com/remote.png\"/>" +
+                "<svg><svg><image xlink:href=\"../images/b.jpg\"/></svg><image href=\"../images/c.png\"/></svg>"
+        val bytes =
+            mapOf(
+                "OEBPS/images/a.png" to byteArrayOf(1, 2),
+                "OEBPS/images/b.jpg" to byteArrayOf(3),
+                "OEBPS/images/c.png" to byteArrayOf(4),
+                "OEBPS/images/vec.svg" to "<svg><script>alert(1)</script></svg>".toByteArray(),
+                "OEBPS/images/huge.jpg" to ByteArray(EpubParsing.MAX_IMAGE_BYTES + 1),
+                "OEBPS/images/empty.png" to ByteArray(0),
+            )
+
+        val inlined =
+            EpubParsing.chapterHtml(
+                EpubChapterPlan("One", "c1", listOf(EpubSegment("OEBPS/text/c1.xhtml"))),
+                { bytes[it] },
+            ) { html }
+
+        assertTrue(inlined.contains("<figure>"))
+        assertTrue(inlined.contains("<figcaption>Map</figcaption>"))
+        assertTrue(inlined.contains("src=\"data:image/png;base64,AQI=\""))
+        assertTrue(inlined.contains("src=\"data:image/jpeg;base64,Aw==\""))
+        assertTrue(inlined.contains("src=\"data:image/png;base64,BA==\""))
+        assertFalse(inlined.contains("svg+xml") || inlined.contains("example.com") || inlined.contains("<svg"))
+        assertEquals(3, Regex("<img\\b").findAll(inlined).count())
+    }
 }

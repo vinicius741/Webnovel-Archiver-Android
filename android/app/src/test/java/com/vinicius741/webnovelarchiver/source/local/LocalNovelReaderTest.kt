@@ -58,6 +58,17 @@ class LocalNovelReaderTest {
 
             override fun firstPageImage(file: File) = "PAGE".toByteArray()
 
+            override fun inkShares(
+                file: File,
+                pages: List<Int>,
+                onPage: (done: Int) -> Unit,
+            ) = emptyMap<Int, Double>()
+
+            override fun pageImages(
+                file: File,
+                pages: List<Int>,
+            ) = pages.associateWith { "PAGE$it".toByteArray() }
+
             override fun recognizer(file: File): PdfPageRecognizer = ScanRecognizer(emptyList())
         }
 
@@ -266,6 +277,132 @@ class LocalNovelReaderTest {
 
         assertEquals(listOf("Chapter 1", "Chapter 2"), reader(pdf).novel("Scan.pdf").chapters.map { it.title })
         assertEquals(emptyList<Int>(), scan.recognized)
+    }
+
+    @Test
+    fun aPdfsIllustrationPagesShowInTheirChapterWithoutChangingIds() {
+        val pages =
+            listOf(
+                "Chapter 1\nText one, a whole page of the book's own text, long enough to count.",
+                "",
+                "Chapter 2\nText two, another page of the book's own text, long enough to count.",
+            )
+        val plain =
+            object : PdfPages by noPdf {
+                override fun text(file: File) = pages
+            }
+        val pictured =
+            object : PdfPages by noPdf {
+                override fun text(file: File) = pages
+
+                override fun inkShares(
+                    file: File,
+                    pages: List<Int>,
+                    onPage: (done: Int) -> Unit,
+                ) = mapOf(1 to 0.5, 2 to 0.01).filterKeys { it in pages }
+            }
+
+        val before = reader(plain).novel("Scan.pdf").chapters
+        val after = reader(pictured).novel("Scan.pdf").chapters
+        val first = reader(pictured).chapterHtml(requireNotNull(LocalSourceUrls.parse(after[0].url)))
+        val second = reader(pictured).chapterHtml(requireNotNull(LocalSourceUrls.parse(after[1].url)))
+
+        assertEquals(before.map { it.id to it.title }, after.map { it.id to it.title })
+        assertTrue(first.contains(dataUrl("image/jpeg", "PAGE1".toByteArray())))
+        assertTrue(!second.contains("<img"))
+    }
+
+    @Test
+    fun anImageOnlyPdfStillFailsAsHavingNoTextWithoutScanningInk() {
+        var scannedInk = false
+        val imageOnly =
+            object : PdfPages by noPdf {
+                override fun text(file: File) = listOf("", "", "")
+
+                override fun inkShares(
+                    file: File,
+                    pages: List<Int>,
+                    onPage: (done: Int) -> Unit,
+                ): Map<Int, Double> {
+                    scannedInk = true
+                    return mapOf(1 to 0.6, 2 to 0.6)
+                }
+            }
+
+        val error = runCatching { reader(imageOnly).novel("Scan.pdf") }.exceptionOrNull()
+
+        assertTrue(error is IllegalStateException)
+        assertTrue(!scannedInk)
+    }
+
+    @Test
+    fun cancellingDuringIllustrationScanPropagatesCancellation() {
+        val pdf =
+            object : PdfPages by noPdf {
+                override fun text(file: File) =
+                    listOf(
+                        "Chapter 1\nText one, a whole page of the book's own text, long enough to count.",
+                        "",
+                        "Chapter 2\nText two, another page of the book's own text, long enough to count.",
+                    )
+
+                override fun inkShares(
+                    file: File,
+                    pages: List<Int>,
+                    onPage: (done: Int) -> Unit,
+                ): Map<Int, Double> {
+                    onPage(1)
+                    return mapOf(1 to 0.5)
+                }
+            }
+
+        val error =
+            runCatching {
+                reader(pdf).novel("Scan.pdf") { status ->
+                    if (status.contains("Checking pictures")) throw java.util.concurrent.CancellationException()
+                }
+            }.exceptionOrNull()
+
+        assertTrue(error is java.util.concurrent.CancellationException)
+    }
+
+    @Test
+    fun pdfChapterRendersMultipleIllustrationsInOneBatchAndSkipsEmptyChapters() {
+        val batchedCalls = mutableListOf<List<Int>>()
+        val pdf =
+            object : PdfPages by noPdf {
+                override fun text(file: File) =
+                    listOf(
+                        "Chapter 1\nText one, a whole page of the book's own text, long enough to count.",
+                        "",
+                        "",
+                        "Chapter 2\nText two, another page of the book's own text, long enough to count.",
+                    )
+
+                override fun inkShares(
+                    file: File,
+                    pages: List<Int>,
+                    onPage: (done: Int) -> Unit,
+                ) = mapOf(1 to 0.5, 2 to 0.5).filterKeys { it in pages }
+
+                override fun pageImages(
+                    file: File,
+                    pages: List<Int>,
+                ): Map<Int, ByteArray> {
+                    batchedCalls += pages
+                    return pages.associateWith { "PAGE$it".toByteArray() }
+                }
+            }
+
+        val r = reader(pdf)
+        val chapters = r.novel("Scan.pdf").chapters
+        val first = r.chapterHtml(requireNotNull(LocalSourceUrls.parse(chapters[0].url)))
+        val second = r.chapterHtml(requireNotNull(LocalSourceUrls.parse(chapters[1].url)))
+
+        assertEquals(listOf(listOf(1, 2)), batchedCalls)
+        assertTrue(first.contains(dataUrl("image/jpeg", "PAGE1".toByteArray())))
+        assertTrue(first.contains(dataUrl("image/jpeg", "PAGE2".toByteArray())))
+        assertTrue(!second.contains("<img"))
     }
 
     @Test

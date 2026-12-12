@@ -68,6 +68,29 @@ interface PdfPages {
     /** The first page as a JPEG, or null when it cannot be rendered. */
     fun firstPageImage(file: File): ByteArray?
 
+    /**
+     * How much of each of [pages] is ink (see [PdfIllustrations.inkShare]), measured on a small
+     * rendering. Pages that cannot be rendered are left out. [onPage] runs before each candidate
+     * page so long scans can report progress or throw to cancel.
+     */
+    fun inkShares(
+        file: File,
+        pages: List<Int>,
+        onPage: (done: Int) -> Unit = {},
+    ): Map<Int, Double>
+
+    /** Renders [pages] as JPEGs sized for reading, leaving out any page that cannot be rendered. */
+    fun pageImages(
+        file: File,
+        pages: List<Int>,
+    ): Map<Int, ByteArray>
+
+    /** Page [index] as a JPEG sized for reading, or null when it cannot be rendered. */
+    fun pageImage(
+        file: File,
+        index: Int,
+    ): ByteArray? = pageImages(file, listOf(index))[index]
+
     /** Opens [file] to recognize the text printed on its page images (OCR). */
     fun recognizer(file: File): PdfPageRecognizer
 }

@@ -86,6 +86,17 @@ object ReaderContentRenderer {
                         max-width: 100%;
                         height: auto;
                     }
+                    figure.wna-illustration {
+                        margin: 1.5em 0;
+                        text-align: center;
+                    }
+                    figure.wna-illustration img, body > img, p > img:only-child, div > img:only-child {
+                        display: block;
+                        margin: 0 auto;
+                        max-height: 92vh;
+                        width: auto;
+                        border-radius: 6px;
+                    }
                     body * {
                         color: inherit !important;
                         background-color: transparent !important;

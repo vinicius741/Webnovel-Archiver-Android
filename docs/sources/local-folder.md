@@ -30,7 +30,7 @@ Chapters come from each book's structure, not one per file:
   runs across spine documents the contents do not list. An entry pointing at an anchor splits its
   document there. Front matter before the first entry becomes a chapter only with at least 500
   characters of text (a cover or title page does not). With no table of contents, each spine
-  document with text is a chapter. Images and links are removed; the text keeps its markup.
+  document with text is a chapter. Links are removed; pictures are kept (see Pictures).
 - **TXT / Markdown**: split at chapter headings (`Chapter 12`, `CHAPTER XIV`, `Chapter Twenty-One`,
   `Prologue`, `Epilogue`, `第12章`, Markdown `#`–`###`). A heading starts with a capital, uses
   upper-case roman numerals, and anything after the number is a separator or a short title-cased
@@ -55,6 +55,20 @@ Chapters come from each book's structure, not one per file:
 
 When a subfolder holds several multi-chapter books (volumes), their chapter titles are prefixed with
 the book's title.
+
+## Pictures
+
+- Chapters carry their pictures inside their HTML as `data:` URLs, so the reader, backups and EPUB
+  export need no separate image files. The reader sanitizer allows base64 raster image `data:` URLs
+  only on `<img src>` (blocking SVG and HTML payloads); tiny ones (site placeholders and smilie
+  sprites) lose their source so their alt text shows.
+- EPUB: `<img>` and SVG-wrapped `<image>` sources are read from the book and inlined; a missing,
+  remote or over-4 MB picture is dropped.
+- PDF: a page after the first with at most `PdfIllustrations.MAX_TEXT_LETTERS` letters and enough
+  ink (`MIN_INK_SHARE`, measured on a 200 px rendering) is an illustration. Its text stays, and a
+  marker line (`LocalTextChapters.imageMarker`) follows the paragraph running across it; the
+  marker becomes the page rendered as a JPEG when the chapter is read. Markers never count as text,
+  so chapter ids and titles do not change. Pictures on pages that are mostly text are not shown.
 
 ## Metadata
 
@@ -124,6 +138,8 @@ completes after the process was recreated still arrives.
 
 ## Known limits
 
+- Pictures arrive only in chapters read in since picture support; chapters downloaded earlier keep
+  their text without them.
 - Sync adds new chapters only: an edited file's already-read chapters keep their old text, and a
   renamed file (or a file that gains or loses chapters) reads as new chapters while the old ones stay
   as removed-from-source chapters.

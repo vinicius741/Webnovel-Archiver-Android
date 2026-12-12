@@ -123,4 +123,95 @@ class LocalTextChaptersTest {
         assertEquals(emptyList<TextChapter>(), LocalTextChapters.split(""))
         assertEquals(emptyList<TextChapter>(), LocalTextChapters.split("Chapter 1\n\n"))
     }
+
+    @Test
+    fun pictureMarkersKeepChapterIdsAndTitles() {
+        val picture = LocalTextChapters.imageMarker(3)
+        val plain = "Title page\n\nChapter 1\n\nOne begins.\n\nChapter 2\n\nTwo begins."
+        val pictured = "Title page\n\n$picture\n\nChapter 1\n\nOne begins.\n\n$picture\n\nOne ends.\n\nChapter 2\n\nTwo begins."
+
+        val before = LocalTextChapters.split(plain)
+        val after = LocalTextChapters.split(pictured)
+
+        assertEquals(before.map { it.key to it.title }, after.map { it.key to it.title })
+        // The front picture opens the first chapter; the other stays where it was.
+        assertTrue(after[0].body.startsWith(picture))
+        assertEquals(2, after[0].body.split(picture).size - 1)
+    }
+
+    @Test
+    fun aPictureUnderAVolumeHeadingMovesToTheNextChapter() {
+        val picture = LocalTextChapters.imageMarker(5)
+        val text = "Book One\n\n$picture\n\nChapter 1\n\nOne.\n\nChapter 2\n\nTwo."
+
+        val chapters = LocalTextChapters.split(text)
+
+        assertEquals(listOf("Book One: Chapter 1", "Chapter 2"), chapters.map { it.title })
+        assertTrue(chapters[0].body.startsWith(picture))
+    }
+
+    @Test
+    fun aMarkerBecomesAFigureOrIsLeftOut() {
+        val text = "Before.\n\n${LocalTextChapters.imageMarker(7)}\n\nAfter."
+
+        val shown = LocalTextChapters.toHtml(text) { page -> "data:image/jpeg;base64,P$page" }
+        val missing = LocalTextChapters.toHtml(text)
+
+        assertTrue(shown.contains("<figure class=\"wna-illustration\"><img src=\"data:image/jpeg;base64,P7\""))
+        assertEquals("<p>Before.</p>\n<p>After.</p>", missing)
+        assertNull(LocalTextChapters.markerPage("\uFFFC not a marker"))
+    }
+
+    @Test
+    fun markersInsideABorderlinePreambleDoNotCreateAnOpeningChapter() {
+        val partA = "a".repeat(99)
+        val partB = "b".repeat(98) // 99 + 2 ("\n\n") + 98 = 199 < PREAMBLE_MIN_CHARS (200)
+        val marker = LocalTextChapters.imageMarker(2)
+        val plain = "$partA\n\n$partB\n\nChapter 1\n\nOne.\n\nChapter 2\n\nTwo."
+        val pictured = "$partA\n\n$marker\n\n$partB\n\nChapter 1\n\nOne.\n\nChapter 2\n\nTwo."
+
+        val before = LocalTextChapters.split(plain)
+        val after = LocalTextChapters.split(pictured)
+
+        assertEquals(before.map { it.key to it.title }, after.map { it.key to it.title })
+        assertTrue(after[0].body.startsWith(marker))
+    }
+
+    @Test
+    fun aTrailingMarkerInALongHeadinglessBookDoesNotCreateAnExtraPart() {
+        val paragraph = "word ".repeat(LocalTextChapters.PART_WORDS).trim()
+        val marker = LocalTextChapters.imageMarker(99)
+        val plain = "$paragraph\n\n$paragraph"
+        val pictured = "$paragraph\n\n$paragraph\n\n$marker"
+
+        val before = LocalTextChapters.split(plain)
+        val after = LocalTextChapters.split(pictured)
+
+        assertEquals(before.map { it.key to it.title }, after.map { it.key to it.title })
+        assertTrue(after.last().body.contains(marker))
+    }
+
+    @Test
+    fun trailingPicturesUnderATextlessHeadingStayInTheLastChapter() {
+        val marker = LocalTextChapters.imageMarker(12)
+        val plain = "Chapter 1\n\nOne.\n\nAfterword\n\n"
+        val pictured = "Chapter 1\n\nOne.\n\nAfterword\n\n$marker"
+
+        val before = LocalTextChapters.split(plain)
+        val after = LocalTextChapters.split(pictured)
+
+        assertEquals(before.map { it.key to it.title }, after.map { it.key to it.title })
+        assertTrue(after.last().body.contains(marker))
+    }
+
+    @Test
+    fun prependingPicturesPreservesSingleNewlineParagraphs() {
+        val marker = LocalTextChapters.imageMarker(4)
+        val text = "Title\n$marker\nChapter 1\nOne.\nTwo.\nChapter 2\nThree."
+
+        val chapters = LocalTextChapters.split(text)
+        val html = LocalTextChapters.toHtml(chapters[0].body) { "data:image/jpeg;base64,P$it" }
+
+        assertTrue(html.contains("<p>One.</p>\n<p>Two.</p>"))
+    }
 }

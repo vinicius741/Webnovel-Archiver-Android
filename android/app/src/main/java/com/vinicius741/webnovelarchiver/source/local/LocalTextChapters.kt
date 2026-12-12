@@ -32,6 +32,10 @@ object LocalTextChapters {
     private const val MAX_HEADING_TITLE_WORDS = 8
     private const val MAX_KEY_CHARS = 60
 
+    private const val MARKER_EDGE = '\uFFFC'
+    private const val MARKER_NAME = "wna-page-image:"
+    private val imageMarkerLine = Regex("$MARKER_EDGE${Regex.escape(MARKER_NAME)}(\\d{1,5})$MARKER_EDGE")
+
     private const val NUMBER_WORD =
         "(?:zero|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|thirteen|fourteen|fifteen|sixteen|" +
             "seventeen|eighteen|nineteen|twenty|thirty|forty|fifty|sixty|seventy|eighty|ninety|hundred|thousand)"
@@ -52,6 +56,54 @@ object LocalTextChapters {
     /** A contents line: "Chapter 1 ........ 5". */
     private val contentsLine = Regex("(?:\\.{3,}|…|\\s{3,}|\\t)\\s*\\d+$")
     private val smallWords = setOf("a", "an", "and", "as", "at", "by", "for", "in", "of", "on", "or", "the", "to", "with")
+
+    /**
+     * A line standing for a PDF page shown as a picture (an illustration). It survives reflow and
+     * splitting as a paragraph of its own; [toHtml] turns it into the page image. It never counts as
+     * text, so books keep their chapter ids and titles whether or not their pictures are found.
+     */
+    fun imageMarker(page: Int): String = "$MARKER_EDGE${MARKER_NAME}$page$MARKER_EDGE"
+
+    /** The page an [imageMarker] line names, or null for any other line. */
+    fun markerPage(line: String): Int? =
+        imageMarkerLine
+            .matchEntire(line.trim())
+            ?.groupValues
+            ?.get(1)
+            ?.toIntOrNull()
+
+    /** True when [text] holds at least one non-blank line other than picture markers. */
+    fun hasText(text: String): Boolean = text.lineSequence().any { it.isNotBlank() && markerPage(it) == null }
+
+    /** Page indices of the [imageMarker] paragraphs inside [text], in order. */
+    fun markerPages(text: String): List<Int> = paragraphs(text).mapNotNull(::markerPage)
+
+    /** Drops marker lines and any single duplicate blank separator line left behind by a removed marker. */
+    private fun withoutMarkers(lines: List<String>): List<String> {
+        val result = ArrayList<String>(lines.size)
+        var skippedMarker = false
+        lines.forEach { line ->
+            when {
+                markerPage(line) != null -> skippedMarker = true
+                skippedMarker && line.isEmpty() && result.lastOrNull()?.isEmpty() == true -> skippedMarker = false
+                else -> {
+                    skippedMarker = false
+                    result += line
+                }
+            }
+        }
+        return result
+    }
+
+    private fun attachImages(
+        prefix: List<String>,
+        body: String,
+        suffix: List<String> = emptyList(),
+    ): String {
+        if (prefix.isEmpty() && suffix.isEmpty()) return body
+        val separator = if (Regex("\\n[ \\t]*\\n").containsMatchIn(body) || !body.contains('\n')) "\n\n" else "\n"
+        return (prefix + body + suffix).joinToString(separator)
+    }
 
     /** Decodes a text file: a BOM wins, then strict UTF-8, then Windows-1252 (old TXT files). */
     fun decode(bytes: ByteArray): String {
@@ -119,28 +171,42 @@ object LocalTextChapters {
         if (headings.size < 2) return single(lines, headings.firstOrNull())
         val chapters = mutableListOf<TextChapter>()
         val keys = ChapterKeys()
-        val preamble = lines.subList(0, headings.first().first).joinToString("\n").trim()
-        if (preamble.length >= PREAMBLE_MIN_CHARS) chapters += TextChapter(null, preamble, keys.next("opening"))
+        val preambleLines = lines.subList(0, headings.first().first)
+        val preamble = preambleLines.joinToString("\n").trim()
+        // Pictures go with the next chapter when the text around them is not one of its own.
+        var pendingImages = mutableListOf<String>()
+        if (withoutMarkers(preambleLines).joinToString("\n").trim().length >= PREAMBLE_MIN_CHARS) {
+            chapters += TextChapter(null, preamble, keys.next("opening"))
+        } else {
+            pendingImages += preambleLines.filter { markerPage(it) != null }.map(String::trim)
+        }
         var pendingPrefix: String? = null
         headings.forEachIndexed { position, (lineIndex, title) ->
             val end = headings.getOrNull(position + 1)?.first ?: lines.size
-            val body =
+            val bodyLines =
                 lines
                     .subList(lineIndex + 1, end)
                     .filterNot { headingTitle(it, markdown)?.equals(title, ignoreCase = true) == true }
-                    .joinToString("\n")
-                    .trim()
+            val textless = withoutMarkers(bodyLines).joinToString("\n").isBlank()
             val fullTitle = pendingPrefix?.let { "$it: $title" } ?: title
             when {
                 // A "Book Two" line straight before "Chapter 1" names the volume, not a chapter.
-                body.isEmpty() && volumeHeading.containsMatchIn(title) -> pendingPrefix = fullTitle
+                textless && volumeHeading.containsMatchIn(title) -> pendingPrefix = fullTitle
                 // A heading with nothing under it is a contents page line.
-                body.isEmpty() -> Unit
+                textless -> Unit
                 else -> {
                     pendingPrefix = null
+                    val body = attachImages(pendingImages, bodyLines.joinToString("\n").trim())
+                    pendingImages = mutableListOf()
                     chapters += TextChapter(fullTitle, body, keys.next(fullTitle))
+                    return@forEachIndexed
                 }
             }
+            pendingImages += bodyLines.filter { markerPage(it) != null }.map(String::trim)
+        }
+        if (pendingImages.isNotEmpty() && chapters.isNotEmpty()) {
+            val last = chapters.last()
+            chapters[chapters.lastIndex] = last.copy(body = attachImages(emptyList(), last.body, pendingImages))
         }
         return chapters
     }
@@ -149,22 +215,25 @@ object LocalTextChapters {
         lines: List<String>,
         heading: Pair<Int, String>?,
     ): List<TextChapter> {
-        val firstLine = lines.indexOfFirst { it.isNotBlank() }
+        val firstLine = lines.indexOfFirst { it.isNotBlank() && markerPage(it) == null }
         val titled = heading != null && heading.first == firstLine
-        val body = (if (titled) lines.drop(firstLine + 1) else lines).joinToString("\n").trim()
+        val bodyLines = if (titled) lines.filterIndexed { index, _ -> index != firstLine } else lines
+        val body = bodyLines.joinToString("\n").trim()
         val title = heading?.second?.takeIf { titled }
-        if (body.isEmpty()) return emptyList()
+        val text = withoutMarkers(bodyLines).joinToString("\n")
+        if (text.isBlank()) return emptyList()
         val paragraphs = paragraphs(body)
-        if (wordCount(body) < SPLIT_WORDS) return listOf(TextChapter(title, body, "all"))
+        if (wordCount(text) < SPLIT_WORDS) return listOf(TextChapter(title, body, "all"))
         val parts = mutableListOf<MutableList<String>>(mutableListOf())
         var words = 0
         paragraphs.forEach { paragraph ->
-            if (words >= PART_WORDS) {
+            val isMarker = markerPage(paragraph) != null
+            if (words >= PART_WORDS && !isMarker) {
                 parts += mutableListOf<String>()
                 words = 0
             }
             parts.last() += paragraph
-            words += wordCount(paragraph)
+            if (!isMarker) words += wordCount(paragraph)
         }
         return parts.mapIndexed { index, part -> TextChapter("Part ${index + 1}", part.joinToString("\n\n"), "p${index + 1}") }
     }
@@ -183,19 +252,31 @@ object LocalTextChapters {
         }.filter(String::isNotEmpty)
     }
 
-    /** Reader HTML for a chapter's text: one `<p>` per paragraph, Markdown headings and emphasis kept. */
+    /**
+     * Reader HTML for a chapter's text: one `<p>` per paragraph, Markdown headings and emphasis kept.
+     * An [imageMarker] paragraph becomes a figure whose source [image] gives (a `data:` URL); it is
+     * left out when [image] has none.
+     */
     fun toHtml(
         text: String,
         markdown: Boolean = false,
+        image: (page: Int) -> String? = { null },
     ): String =
-        paragraphs(text).joinToString("\n") { paragraph ->
-            val heading = if (markdown) markdownHeading.matchEntire(paragraph) else null
-            if (heading != null) {
-                "<h3>${inline(heading.groupValues[1], markdown)}</h3>"
-            } else {
-                "<p>${inline(paragraph, markdown)}</p>"
-            }
-        }
+        paragraphs(text)
+            .mapNotNull { paragraph ->
+                val page = markerPage(paragraph)
+                val heading = if (markdown) markdownHeading.matchEntire(paragraph) else null
+                if (page != null) {
+                    image(page)?.let(::figure)
+                } else if (heading != null) {
+                    "<h3>${inline(heading.groupValues[1], markdown)}</h3>"
+                } else {
+                    "<p>${inline(paragraph, markdown)}</p>"
+                }
+            }.joinToString("\n")
+
+    private fun figure(src: String): String =
+        "<figure class=\"wna-illustration\"><img src=\"${Entities.escape(src)}\" alt=\"Illustration\"></figure>"
 
     /** A title from a file name: no extension, underscores as spaces. */
     fun titleFromFileName(name: String): String = cleanTitle(name.substringBeforeLast('.').replace('_', ' ')).ifBlank { name }
