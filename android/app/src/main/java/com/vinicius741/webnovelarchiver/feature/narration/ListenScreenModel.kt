@@ -56,6 +56,11 @@ internal interface ListenData : PlayerData {
     val packsRevision: StateFlow<Long>
     val compression: StateFlow<NarrationCompressionStatus>
 
+    /** Whether the Suggestions panel is open; kept between visits. */
+    var suggestionsOpen: Boolean
+
+    var suggestionDismissals: SuggestionDismissals
+
     fun chapterTitle(
         storyId: String,
         chapterId: String,
@@ -125,8 +130,9 @@ internal data class ListenBuildKey(
     val queue: NarrationQueueDocument,
     val packsRevision: Long,
     val runningJobId: String?,
-    /** Where and when each story was last listened to; the suggestions depend on it. */
-    val listenPlaces: Map<String, ListenPlaceTime> = emptyMap(),
+    /** Where and when each story was last listened to; the suggestions depend on it. Null until it is read. */
+    val listenPlaces: Map<String, ListenPlaceTime>? = null,
+    val dismissals: SuggestionDismissals = SuggestionDismissals(),
 )
 
 /** The part of the Listen screen built once per [key]; a different key rebuilds the screen. */
@@ -170,6 +176,12 @@ internal data class CompressionUi(
     val totalBytes: Long,
 )
 
+/** How much of the Suggestions panel shows. */
+internal data class SuggestionsUi(
+    val open: Boolean,
+    val showAll: Boolean,
+)
+
 internal data class ListenUiState(
     val content: ListenContent,
     val banner: GenerationBanner,
@@ -177,6 +189,7 @@ internal data class ListenUiState(
     val progress: NarrationProgress?,
     val now: ListenNow,
     val compression: CompressionUi,
+    val suggestions: SuggestionsUi,
 )
 
 /**
@@ -197,7 +210,8 @@ internal class ListenScreenModel(
     private var idle: ListenNow = data.lastContinuePlace()?.let(ListenNow::Continue) ?: ListenNow.Nothing
     private var compression: CompressionUi? = null
     private var compressionRevision = -1L
-    private var listenPlaces: Map<String, ListenPlaceTime> = emptyMap()
+    private var listenPlaces: Map<String, ListenPlaceTime>? = null
+    private var showAllSuggestions = false
     private val messageChannel = Channel<String>(MESSAGE_BUFFER, BufferOverflow.DROP_OLDEST)
     private val mutableState = MutableStateFlow(compute())
 
@@ -252,6 +266,35 @@ internal class ListenScreenModel(
         change("Could not save the setting") { setGenerateOn(next.serverIds, next.phoneFallback) }
     }
 
+    /** Opens or closes the Suggestions panel; it opens on the first few. */
+    fun toggleSuggestions() {
+        data.suggestionsOpen = !data.suggestionsOpen
+        showAllSuggestions = false
+        refresh()
+    }
+
+    fun showAllSuggestions() {
+        showAllSuggestions = true
+        refresh()
+    }
+
+    /** Hides [suggestion] without deleting anything. Returns the dismissals before it, for [restoreDismissals]. */
+    fun dismiss(suggestion: ListenSuggestion): SuggestionDismissals {
+        val before = data.suggestionDismissals
+        val withAudio =
+            state.value.content.audio.attached.keys
+        data.suggestionDismissals =
+            ListenSuggestionPlanning.dismiss(before, suggestion, withAudio, System.currentTimeMillis())
+        refresh()
+        return before
+    }
+
+    /** Undoes the latest [dismiss]. */
+    fun restoreDismissals(before: SuggestionDismissals) {
+        data.suggestionDismissals = before
+        refresh()
+    }
+
     fun playPause() = controls.playPause()
 
     /** Resumes the saved place the Continue listening card shows. */
@@ -301,7 +344,8 @@ internal class ListenScreenModel(
     private fun compute(): ListenUiState {
         val queue = data.queue.value
         val progress = data.progress.value
-        val key = ListenBuildKey(queue.withoutLiveFields(), data.packsRevision.value, progress?.job?.id, listenPlaces)
+        val key =
+            ListenBuildKey(queue.withoutLiveFields(), data.packsRevision.value, progress?.job?.id, listenPlaces, data.suggestionDismissals)
         val built = content?.takeIf { it.key == key } ?: buildContent(key, queue).also { content = it }
         return ListenUiState(
             content = built,
@@ -309,6 +353,7 @@ internal class ListenScreenModel(
             progress = progress,
             now = now(),
             compression = compression(),
+            suggestions = SuggestionsUi(data.suggestionsOpen, showAllSuggestions),
         )
     }
 
@@ -355,9 +400,11 @@ internal class ListenScreenModel(
     private fun suggestions(
         audio: GeneratedAudio,
         stories: Map<String, Story?>,
-        places: Map<String, ListenPlaceTime>,
+        places: Map<String, ListenPlaceTime>?,
         queue: NarrationQueueDocument,
     ): List<ListenSuggestion> {
+        // Without the listening places a bookmark alone could offer audio not heard yet, or one just dismissed.
+        if (places == null) return emptyList()
         val queued = queue.jobs.groupBy({ it.storyId }, { it.chapterId })
         val facts =
             audio.attached.mapNotNull { (storyId, packs) ->
@@ -374,7 +421,7 @@ internal class ListenScreenModel(
                     queued = queued[storyId].orEmpty().toSet(),
                 )
             }
-        return ListenSuggestionPlanning.suggestions(facts, System.currentTimeMillis())
+        return ListenSuggestionPlanning.suggestions(facts, System.currentTimeMillis(), data.suggestionDismissals)
     }
 
     private fun now(): ListenNow {
