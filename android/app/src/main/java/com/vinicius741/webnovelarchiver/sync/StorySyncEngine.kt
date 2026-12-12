@@ -147,7 +147,8 @@ class StorySyncEngine(
         val story =
             Story(
                 id = storyId,
-                title = metadata.title,
+                title = existing?.customTitle ?: metadata.title,
+                customTitle = existing?.customTitle,
                 author = metadata.author,
                 coverUrl = metadata.coverUrl ?: existing?.coverUrl,
                 description = metadata.description,

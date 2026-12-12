@@ -201,6 +201,8 @@ data class Story(
      * no longer finds also falls back to Auto.
      */
     var aiCoverPhase: String? = null,
+    /** Title the user typed for a local novel. Shown as [title] and kept over the file's title on every sync. */
+    var customTitle: String? = null,
 ) {
     /** The creator's Patreon link to act on: the user's own when set, else the source page's. */
     val effectivePatreonUrl: String?

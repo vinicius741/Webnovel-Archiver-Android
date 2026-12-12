@@ -196,6 +196,16 @@ class StoryMutationsTest {
         assertEquals("https://example/cover.jpg", committed.coverUrl)
     }
 
+    @Test
+    fun renameKeepsTheTypedTitleAndMarksAnEpubStale() {
+        val renamed = StoryMutations.rename(story().copy(epubPath = "epubs/s/book.epub", epubStale = false), "Real Title")
+
+        assertEquals("Real Title", renamed.title)
+        assertEquals("Real Title", renamed.customTitle)
+        assertTrue(renamed.epubStale!!)
+        assertEquals(false, StoryMutations.rename(story().copy(epubStale = false), "Real Title").epubStale)
+    }
+
     private fun story(): Story =
         Story(
             id = "s",
