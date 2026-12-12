@@ -23,6 +23,17 @@ internal object StoryMutations {
 
     fun markCleanupApplied(latest: Story): Story = latest.copy(epubStale = true)
 
+    /** Renames the story; syncs keep the name. An existing EPUB still carries the old title, so it goes stale. */
+    fun rename(
+        latest: Story,
+        title: String,
+    ): Story =
+        latest.copy(
+            title = title,
+            customTitle = title,
+            epubStale = if (latest.epubPath != null || !latest.epubPaths.isNullOrEmpty()) true else latest.epubStale,
+        )
+
     fun toggleBookmark(
         latest: Story,
         chapterId: String,

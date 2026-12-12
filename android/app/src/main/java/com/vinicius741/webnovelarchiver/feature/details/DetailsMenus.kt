@@ -27,7 +27,7 @@ import com.vinicius741.webnovelarchiver.ui.toast
 import kotlinx.coroutines.launch
 
 /*
- * The story page's sheets: the ⋮ menu (re-check, cleanup, delete) and the EPUB sheet behind the
+ * The story page's sheets: the ⋮ menu (re-check, rename, cleanup, delete) and the EPUB sheet behind the
  * EPUB quick action.
  */
 
@@ -67,7 +67,7 @@ private fun ScreenHost.showStorySheet(
     handle = showBottomSheet(app, title = title, subtitle = subtitle, body = body)
 }
 
-/** The ⋮ menu: re-check all chapters, text cleanup, and Delete isolated last. */
+/** The ⋮ menu: re-check all chapters, rename (local novels), text cleanup, and Delete isolated last. */
 internal fun ScreenHost.showDetailsOverflow(story: com.vinicius741.webnovelarchiver.domain.model.Story) {
     val provider = SourceRegistry.getProvider(story.sourceId, story.sourceUrl)
     val top =
@@ -83,6 +83,9 @@ internal fun ScreenHost.showDetailsOverflow(story: com.vinicius741.webnovelarchi
                         syncStory(story, StorySyncMode.Full)
                     },
                 )
+            }
+            if (provider?.descriptor?.isLocal == true) {
+                add(SheetRow("Rename", R.drawable.wna_edit, busyGuarded = true) { showRenameStoryDialog(story) })
             }
             add(
                 SheetRow("Apply text cleanup", R.drawable.wna_cleaning, "Run your cleanup rules on saved chapters", busyGuarded = true) {

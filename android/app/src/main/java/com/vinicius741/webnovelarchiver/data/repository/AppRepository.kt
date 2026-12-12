@@ -498,6 +498,11 @@ class AppRepository private constructor(
         chapterId: String,
     ): Story? = updateExistingStory(storyId) { StoryMutations.toggleBookmark(it, chapterId) }
 
+    suspend fun renameStory(
+        storyId: String,
+        title: String,
+    ): Story? = updateExistingStory(storyId) { StoryMutations.rename(it, title) }
+
     suspend fun setEpubConfig(
         storyId: String,
         config: EpubConfig,
