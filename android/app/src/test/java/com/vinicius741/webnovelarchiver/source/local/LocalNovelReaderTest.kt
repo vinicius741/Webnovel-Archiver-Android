@@ -457,6 +457,39 @@ class LocalNovelReaderTest {
     }
 
     @Test
+    fun aPreviouslyDiscardedLineBetweenPicturesIsRecognizedAgainOnlyOnce() {
+        val scan = ScanRecognizer(listOf("Chapter 1\nOpening words.", "Between the drawings."))
+        val pdf =
+            object : PdfPages by scannedPdf(scan, textLayer = false) {
+                override fun recognizer(file: File) =
+                    object : PdfPageRecognizer by scan {
+                        override fun imageSize(index: Int) = 1000 to 250
+                    }
+
+                override fun pictures(
+                    file: File,
+                    pages: List<Int>,
+                    textBoxes: (page: Int) -> List<PageBox>?,
+                    onPage: (done: Int) -> Unit,
+                ) = mapOf(1 to listOf(PageBox(0f, 0f, 1f, 0.38f), PageBox(0f, 0.55f, 1f, 1f))).filterKeys { it in pages }
+            }
+        val book = temp.newFile().apply { writeText("pdf") }
+        val cache = PdfOcrCache(ocrDir).book(book)
+        cache.saveBoxes(1, listOf(PageBox(0.1f, 0.4f, 0.9f, 0.52f)))
+        val directory = ocrDir.listFiles()!!.single()
+        directory.resolve("0.txt").writeText(scan.pages.first())
+        directory.resolve("1.txt").writeText("")
+        repeat(2) {
+            val importer = reader(pdf)
+            val chapter = importer.novel("Scan.pdf").chapters.first()
+            val html = importer.chapterHtml(requireNotNull(LocalSourceUrls.parse(chapter.url)))
+            val words = html.indexOf("Between the drawings.")
+            assertTrue(html.indexOf("<img") in 0 until words && html.lastIndexOf("<img") > words)
+        }
+        assertEquals(listOf(1), scan.recognized)
+    }
+
+    @Test
     fun aScansWordsReadFromInsideAPictureAreLeftOut() {
         // Lines sit 40 px apart in a 1000 x 1000 image; the picture covers the second and third lines.
         val scan =

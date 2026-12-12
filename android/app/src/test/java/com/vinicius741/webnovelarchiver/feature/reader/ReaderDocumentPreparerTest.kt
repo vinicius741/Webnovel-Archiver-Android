@@ -12,10 +12,64 @@ import kotlinx.coroutines.test.runTest
 import org.jsoup.Jsoup
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertSame
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class ReaderDocumentPreparerTest {
+    @Test
+    fun reopeningReusesIllustrationsAndNarrationButRefreshesDisplayAndChecksContentAndRules() =
+        runTest {
+            val chapter = Chapter(id = "chapter", title = "First")
+            val story = Story(id = "story", chapters = mutableListOf(chapter))
+            val payload = "AAAA".repeat(10000)
+            var reads = 0
+            var stamp: String? = "first"
+            var rules = emptyList<RegexCleanupRule>()
+            var dark = false
+            val source =
+                object : ReaderDocumentSource by FakeReaderDocumentSource(story) {
+                    override fun chapterStamp(chapter: Chapter) = stamp
+
+                    override fun regexRules() = rules
+
+                    override fun displayPreferences() = DisplayPreferences(readerDark = dark)
+
+                    override suspend fun chapterHtml(chapter: Chapter): String? {
+                        reads++
+                        return stamp?.let { "<img src='data:image/png;base64,$payload'><p>$it text.</p>" }
+                    }
+                }
+            val dispatcher = StandardTestDispatcher(testScheduler)
+            val preparer = ReaderDocumentPreparer(source, dispatcher, dispatcher)
+            val palette = ReaderDocumentPalette(ReaderDocumentColors("white", "black"), ReaderDocumentColors("black", "white"))
+
+            suspend fun open() = (preparer.prepare(story.id, chapter.id, palette) as ReaderPreparation.Ready).document
+
+            val initial = open()
+            dark = true
+            val reopened = open()
+            assertEquals(1, reads)
+            assertSame(initial.annotated, reopened.annotated)
+            assertSame(initial.images, reopened.images)
+            assertEquals(palette.forcedDark, reopened.colors)
+            assertFalse(reopened.webViewHtml.contains(payload))
+            val url = Jsoup.parse(reopened.webViewHtml).select("img").attr("src")
+            assertEquals(
+                30000,
+                reopened.images
+                    .getValue(url)
+                    .bytes.size,
+            )
+            stamp = "updated"
+            assertEquals("updated text.", open().formattedText.trim())
+            rules = listOf(RegexCleanupRule(pattern = "updated"))
+            open()
+            assertEquals(3, reads)
+            stamp = null
+            assertTrue(open().images.isEmpty())
+        }
+
     @Test
     fun preparesSanitizedAnnotatedCopyAndWebViewPayloadThroughInjectedDispatchers() =
         runTest {

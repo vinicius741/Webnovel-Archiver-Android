@@ -14,6 +14,8 @@ import com.vinicius741.webnovelarchiver.feature.reader.ReaderContentRenderer.Rea
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import org.jsoup.Jsoup
+import java.util.Base64
 
 internal data class ReaderDocumentPalette(
     val normal: ReaderDocumentColors,
@@ -31,6 +33,7 @@ internal data class ReaderDocument(
     val persistedSession: TtsSession?,
     val colors: ReaderDocumentColors,
     val webViewHtml: String,
+    val images: Map<String, ReaderImage>,
 )
 
 /**
@@ -55,6 +58,8 @@ internal interface ReaderDocumentSource {
     /** The downloaded chapter HTML, or null when it is not on disk. */
     suspend fun chapterHtml(chapter: Chapter): String?
 
+    fun chapterStamp(chapter: Chapter): String? = chapter.content
+
     fun ttsSettings(): TtsSettings
 
     fun regexRules(): List<RegexCleanupRule>
@@ -70,6 +75,8 @@ internal class ReaderDocumentPreparer(
     private val ioDispatcher: CoroutineDispatcher = Dispatchers.IO,
     private val computationDispatcher: CoroutineDispatcher = Dispatchers.Default,
 ) {
+    @Volatile private var lastBody: ReaderBody? = null
+
     constructor(
         repository: AppRepository,
         ioDispatcher: CoroutineDispatcher = Dispatchers.IO,
@@ -104,13 +111,14 @@ internal class ReaderDocumentPreparer(
                     val chapterIndex = story.chapters.indexOfFirst { it.id == chapterId }
                     if (chapterIndex < 0) return@withContext null
                     val chapter = story.chapters[chapterIndex]
+                    val rules = source.regexRules().toList()
+                    val key = source.chapterStamp(chapter)?.let { ReaderKey(storyId, chapterId, it, rules) }
+                    val cached = lastBody?.takeIf { key != null && it.key == key }
                     ReaderDocumentInput(
                         story = story,
                         chapter = chapter,
                         chapterIndex = chapterIndex,
-                        rawContent = source.chapterHtml(chapter) ?: chapter.content,
-                        settings = source.ttsSettings(),
-                        rules = source.regexRules(),
+                        body = cached ?: prepareBody(chapter, key, rules),
                         display = source.displayPreferences(),
                         persistedSession = source.ttsSession(),
                     )
@@ -120,12 +128,7 @@ internal class ReaderDocumentPreparer(
             } ?: return ReaderPreparation.Missing
 
         return withContext(computationDispatcher) {
-            val rawContent = ReaderContentRenderer.contentOrUndownloadedMessage(input.rawContent)
-            val annotated =
-                TtsTextPreparation.prepareTtsAnnotatedHtml(
-                    ChapterHtmlSanitizer.sanitize(rawContent),
-                    input.rules,
-                )
+            val annotated = input.body.annotated
             val colors = if (input.display.readerDark) palette.forcedDark else palette.normal
             ReaderPreparation.Ready(
                 ReaderDocument(
@@ -133,7 +136,8 @@ internal class ReaderDocumentPreparer(
                     chapter = input.chapter,
                     chapterIndex = input.chapterIndex,
                     annotated = annotated,
-                    formattedText = HtmlCleanup.htmlToFormattedText(rawContent),
+                    formattedText = input.body.formattedText,
+                    images = input.body.images,
                     display = input.display,
                     persistedSession = input.persistedSession,
                     colors = colors,
@@ -143,7 +147,58 @@ internal class ReaderDocumentPreparer(
             )
         }
     }
+
+    private suspend fun prepareBody(
+        chapter: Chapter,
+        key: ReaderKey?,
+        rules: List<RegexCleanupRule>,
+    ): ReaderBody {
+        val content = source.chapterHtml(chapter) ?: chapter.content
+        return withContext(computationDispatcher) {
+            val document = Jsoup.parseBodyFragment(ReaderContentRenderer.contentOrUndownloadedMessage(content))
+            val images = mutableMapOf<String, ReaderImage>()
+            val sanitized =
+                ChapterHtmlSanitizer.sanitize(document) { src ->
+                    val url = "wna-image://chapter/${images.size}"
+                    val bytes = runCatching { Base64.getMimeDecoder().decode(src.substringAfter(',')) }.getOrNull()
+                    if (bytes != null) images[url] = ReaderImage(src.substringAfter(':').substringBefore(';').lowercase(), bytes)
+                    if (bytes == null) "" else url
+                }
+            val body =
+                ReaderBody(
+                    key,
+                    TtsTextPreparation.prepareTtsAnnotatedHtml(sanitized, rules),
+                    HtmlCleanup.htmlToFormattedText(document),
+                    images,
+                )
+            if (key != null && content != null && content.length <= MAX_CACHED_CHARS) lastBody = body
+            body
+        }
+    }
+
+    private companion object {
+        const val MAX_CACHED_CHARS = 24 * 1024 * 1024
+    }
 }
+
+internal class ReaderImage(
+    val mimeType: String,
+    val bytes: ByteArray,
+)
+
+private data class ReaderKey(
+    val storyId: String,
+    val chapterId: String,
+    val stamp: String,
+    val rules: List<RegexCleanupRule>,
+)
+
+private class ReaderBody(
+    val key: ReaderKey?,
+    val annotated: TtsTextPreparation.TtsAnnotatedHtml,
+    val formattedText: String,
+    val images: Map<String, ReaderImage>,
+)
 
 /** The page the WebView loads: the annotated chapter with the read-along script, at [fontScale]. */
 private fun readerWebViewHtml(
@@ -193,9 +248,7 @@ private data class ReaderDocumentInput(
     val story: Story,
     val chapter: Chapter,
     val chapterIndex: Int,
-    val rawContent: String?,
-    val settings: TtsSettings,
-    val rules: List<RegexCleanupRule>,
+    val body: ReaderBody,
     val display: DisplayPreferences,
     val persistedSession: TtsSession?,
 )
@@ -206,6 +259,8 @@ private class RepositoryReaderDocumentSource(
     override fun story(id: String): Story? = repository.story(id)
 
     override suspend fun chapterHtml(chapter: Chapter): String? = repository.readChapter(chapter)
+
+    override fun chapterStamp(chapter: Chapter): String? = chapter.content ?: repository.chapterTextStamp(chapter)
 
     override fun ttsSettings(): TtsSettings = repository.ttsSettings.get()
 
