@@ -135,7 +135,8 @@ sealed class AppRoute(
 
     /**
      * The screen Back lands on when nothing in the history precedes this one (the app opened
-     * straight into it). `null` only for the [Library] root.
+     * straight into it). `null` only for the [Library] root. Exhaustive, so a new route must
+     * choose its parent.
      */
     val parent: AppRoute?
         get() =
@@ -148,7 +149,7 @@ sealed class AppRoute(
                 LocalLibrary -> AddStory
                 Trending -> Updates
                 DownloadSettings, TtsSettings, AiSettings, Tabs, CleanupRules, DataBackup, AppUpdate -> Settings
-                else -> Library
+                AddStory, is Details, is Trends, is AiControls, Queue, Updates, Player, Narration, Settings, Working -> Library
             }
 }
 

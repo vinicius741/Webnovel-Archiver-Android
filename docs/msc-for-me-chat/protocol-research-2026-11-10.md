@@ -1,70 +1,48 @@
 # MSC For Me Onboard Chat — Protocol Research
 
-**Date:** 2026-11-10
-**Target:** `com.msccruises.mscforme` (MSC for Me, Play Store), versionCode `50600120` (≈ 5.6.x), split-APK bundle obtained from the user's Google Drive copy.
-**Method:** Static analysis — asset inspection + jadx decompile of `base.apk`. No runtime traffic was captured (no ship network available), so everything below comes from code and bundled configuration; items that need onboard verification are listed in [§9](#9-unknowns--things-to-verify-onboard).
-**Goal:** Determine whether a custom UI can reuse MSC's free ship-Wi-Fi messaging backend, and document exactly how that backend works.
+- **Target:** `com.msccruises.mscforme` (MSC for Me), versionCode `50600120` (about 5.6.x). Facts below hold for that build only.
+- **Method:** static analysis only (assets plus jadx of `base.apk`). No ship traffic was captured, so every item in "Unknowns" still needs onboard checking.
+- **Verdict:** a custom UI can reuse the free ship-Wi-Fi chat. The chat is plain XMPP (MUC groups plus 1:1) on a ship-LAN server, plus a JSON-RPC 2.0 HTTP API on the same server for accounts and groups. Nothing ties it to the official app:
+  - The ship server mints XMPP credentials (`chat-login`) as a Base64 blob. No app signing or cert pinning guards them.
+  - The client disables TLS on the XMPP socket (`SecurityMode.disabled`), so any XMPP library can connect.
+  - Groups are standard XEP-0045 rooms, created by one HTTP call that returns the room JID.
 
----
+## 1. App makeup
 
-## TL;DR — verdict: feasible
+- App code is `com.accenture.msc.*` (Accenture) plus about 12k R8-obfuscated classes in `defpackage`.
+- Chat is a lightly forked **ChatSDK** (`co.chatsdk`, Apache-2.0, sdk.chat) on **Smack**. Read the open-source ChatSDK on GitHub beside the obfuscated fork; it names what the fork hides.
+- HTTP is OkHttp plus Gson. Chat cache is GreenDAO (threads) and Room (`VCardLight`, `ChatUserStatus`).
 
-The onboard chat is **standard XMPP** (MUC group chat + 1:1 chat) running on a server inside the ship's LAN, plus a small **JSON-RPC 2.0 HTTP API** on the same ship server for account provisioning and group administration. The app itself embeds a lightly-customized fork of the open-source **ChatSDK** framework (`co.chatsdk`, sdk.chat) with its XMPP provider (Smack). Almost everything a custom client needs is discoverable/configurable at runtime; nothing in the protocol is cryptographically locked to the official app:
+## 2. Ashore vs onboard endpoints
 
-- XMPP credentials are minted by the ship server itself (`chat-login`) and handed to the client as a Base64 blob — no per-app signing or certificate pinning protects them.
-- TLS on the XMPP socket is **disabled** by the client (`SecurityMode.disabled`), so any XMPP library can talk to the server.
-- Group messaging uses bog-standard XEP-0045 Multi-User Chat rooms, created through an HTTP call that returns the room JID.
-
-A custom Android client can reuse the same backend by (1) getting a guest account token from the ship's `msc.auth` flow, (2) calling `chat-login` to obtain XMPP credentials, (3) connecting with any XMPP library (Smack, or even a completely custom minimal client) and joining one MUC room for the travel group. See [§8](#8-integration-recipe-for-a-custom-ui) for the concrete recipe.
-
----
-
-## 1. What the app is made of
-
-| Layer | Technology | Evidence |
-|---|---|---|
-| App code | `com.accenture.msc.*` (built by Accenture), plus ~12k obfuscated classes in the root package (`defpackage/…` after R8) | `base.apk` dex |
-| Chat engine | Forked **ChatSDK** (`co.chatsdk.core|ui|xmpp`) with MSC-specific classes (`MscXMPPTCPConnection`, `MscCustomExtensionElement`, …) | `jadx-out/sources/co/chatsdk/` |
-| XMPP client | **Smack** (`org.jivesoftware.smack`, `smackx` extensions incl. MUC, carbons, chat markers, blocking commands) | bundled packages |
-| HTTP stack | OkHttp + custom request wrapper (`fu5`/`tj5`), Gson with per-type serializers | `com/accenture/base/connectivity/` |
-| Local cache | GreenDAO (`co.chatsdk.core.dao`) for chat threads + Room for `VCardLight`, `ChatUserStatus` | dao classes |
-
-Because ChatSDK is open source (Apache-2.0, sdk.chat), its GitHub source is an excellent companion reference when reading the decompiled, field-obfuscated fork.
-
-## 2. Network architecture: ashore vs onboard
-
-The app ships a complete endpoint catalog in `assets/environments/urls.properties` (~25 KB). Every service exists in two variants resolved through placeholders:
+`assets/environments/urls.properties` holds the full catalog. Every service has two forms:
 
 ```
 onboard_xxx=${onboardFinalBaseUrl}/api/jsonws/<service>/<method>   (ship LAN)
 ashore_xxx=${ashoreFinalBaseUrl}/api/jsonws/<service>/<method>     (internet)
 ```
 
-- **Ashore base URL:** `https://msc4me-api.msccruises.com` (test: `preprod-*.mscsmartship.com`)
-- **Onboard base URL:** `${shipBaseUrl}` — resolved per ship. `assets/environments/ship/meraviglia.properties` sets `shipBaseUrl=https://api.mscsmartship.com`, i.e. the ship's internal DNS resolves the smartship domain to the onboard server; a lab/test environment (`soc_ip_onboard.properties`) uses a raw LAN address `http://172.16.80.75:8080`. The onboard path (`/api/jsonws/…`) is a **Liferay JSON web service** front.
-- Ship TLS is handled with bundled certificates (`assets/certificate/certificate_ship_01.crt`, `cms_mscsmartship_com.crt`) plus an `AllTrustManager` fallback — the ship presents a self-signed cert.
-- The bootstrap response tells the app the ship's Wi-Fi SSID (`wifiHotspotName`) and captive-portal URL (`captivePortalUrl`), so onboard detection is possible without internet.
+- Ashore base: `https://msc4me-api.msccruises.com` (test: `preprod-*.mscsmartship.com`).
+- Onboard base: per ship. `meraviglia.properties` sets `shipBaseUrl=https://api.mscsmartship.com`; ship DNS points that name at the onboard server. A lab config uses `http://172.16.80.75:8080`. The front is a Liferay JSON web service.
+- The ship cert is self-signed. The app bundles ship certs and also has an `AllTrustManager` fallback.
+- Bootstrap returns the ship SSID (`wifiHotspotName`) and `captivePortalUrl`, so a client can detect "onboard" with no internet.
 
-Key chat-adjacent HTTP endpoints from `urls.properties`:
-
-| Key | URL (onboard) | Purpose |
+| Key | Onboard URL | Purpose |
 |---|---|---|
-| `onboard_chat` | `…/api/jsonws/msc.chat` | JSON-RPC chat service (see §4) |
-| `onboard_login_chat` | `…/api/jsonws/msc.messaging/login` | chat account login (legacy path; the app actually posts to `msc.chat`, see §4) |
-| `onboard_get_chat_find_me` | `…/api/jsonws/msc.chat/get-find-me` | "find me" privacy flag status |
-| `onboard_inbox_list` | `…/api/jsonws/msc.messaging/get-inbox` | app notification inbox (not chat) |
-| `onboard_bootstrap` | `…/api/jsonws/msc.bootstrap/get-bootstrap` | per-ship config incl. chat server details |
-| `onboard_authentication_request` | `…/api/jsonws/msc.auth` | guest authentication (Bearer token source) |
+| `onboard_chat` | `…/api/jsonws/msc.chat` | JSON-RPC chat service |
+| `onboard_login_chat` | `…/api/jsonws/msc.messaging/login` | legacy; the app really posts to `msc.chat` |
+| `onboard_get_chat_find_me` | `…/api/jsonws/msc.chat/get-find-me` | "find me" privacy flag |
+| `onboard_inbox_list` | `…/api/jsonws/msc.messaging/get-inbox` | system inbox, not chat |
+| `onboard_bootstrap` | `…/api/jsonws/msc.bootstrap/get-bootstrap` | per-ship config, incl. chat server |
+| `onboard_authentication_request` | `…/api/jsonws/msc.auth` | guest auth (Bearer token source) |
 
-## 3. Bootstrap: how the client learns the chat server
+## 3. Bootstrap `chat` object
 
-On (re)connect the app fetches `msc.bootstrap/get-bootstrap` and deserializes a `chat` object (`BootstrapConfigDeserializer` → `ChatConfig`):
+The app reads `msc.bootstrap/get-bootstrap` on (re)connect. Only `server`, `port` and `domain` feed the XMPP connection (`u11.j()` into ChatSDK `Configuration`); the rest are UI limits and feature flags.
 
 ```json
 "chat": {
-  "server":   "<host or IP of the XMPP server>",
-  "port":     <int, e.g. 5222>,
-  "domain":   "<XMPP domain, becomes the JID realm>",
+  "server": "<host or IP>", "port": <int, e.g. 5222>, "domain": "<JID realm>",
   "maxTextLength": <int>,
   "enableFileSharing": <bool>, "enableAudioRecording": <bool>,
   "enableGroups": <bool>, "allowMuteGroups": <bool>,
@@ -72,194 +50,151 @@ On (re)connect the app fetches `msc.bootstrap/get-bootstrap` and deserializes a 
   "showProfilePicture": <bool>, "allowBlockContacts": <bool>,
   "maxUploadFileSize": <long>, "maxUploadVideoSize": <long>,
   "maxUploadAudioSize": <long>, "maxUploadProfilePhoto": <long>,
-  "enableStickers": <bool>, "bannerDuration": <int>,
-  "userColors": ["#…"]
+  "enableStickers": <bool>, "bannerDuration": <int>, "userColors": ["#…"]
 }
 ```
 
-`u11.j()` (the MSC chat manager bootstrap) feeds exactly these three values into ChatSDK's `Configuration`: domain (`c`), host (`d`), port (`e`) — see `defpackage/u11.java` lines ~355–385 (`ChatSDK.i(configuration, new XMPPInterfaceAdapter(...), new XMPPNetworkAdapter())`).
+## 4. HTTP chat API (JSON-RPC 2.0 on `msc.chat`)
 
-## 4. HTTP chat API — JSON-RPC 2.0 over `msc.chat`
-
-**Transport:** `POST ${shipBaseUrl}/api/jsonws/msc.chat` with `Authorization: Bearer <token>` (the MSC guest token from `msc.auth`; the account object `cl3` injects the header, with an app-token fallback).
-
-**Body format** (`BaseWizardSerializer.serialize`):
+`POST ${shipBaseUrl}/api/jsonws/msc.chat` with `Authorization: Bearer <msc.auth guest token>`. Body:
 
 ```json
 { "method": "<kebab-case-method>", "jsonrpc": "2.0", "params": { … } }
 ```
 
-**Methods found in the APK** (serializer classes in `com/accenture/msc/connectivity/parse/`):
+| Method | Params | Response `data` |
+|---|---|---|
+| `chat-login` | `{}` | see below |
+| `chat-register` | `{}` | same as login |
+| `find-me` | `{"enabled": <bool>}` | — |
+| `chatbot-login` | `{}` | concierge bot token |
+| `set-room-affiliation` | `{roomName, service, userJid, affiliation:"none"}` | removes a user from a group |
+| `create-group` | `{groupName, membersList:[User], photoBase64}` | `{groupId}` = room JID |
+| `set-room-image` | `{groupId, photoBase64}` | — |
+| `get-disembarked-users` | `{usersList:[…]}` | per user `{passengerChatId, passengerId, isDisembarked}` |
 
-| Method | Serializer class | Params | Response (`data` object) |
-|---|---|---|---|
-| `chat-login` | `ChatLoginRequestSerializer` | `{}` | see below |
-| `chat-register` | `ChatLoginRequestSerializer` | `{}` | same shape as login |
-| `find-me` | `ChatLoginRequestSerializer` | `{"enabled": <bool>}` | — |
-| `chatbot-login` | `ChatLoginRequestSerializer` | `{}` | chatbot (concierge) token |
-| `set-room-affiliation` | `RoomAffiliationRequestSerializer` | `{roomName, service, userJid, affiliation:"none"}` | kicks/removes a user from a group |
-| `create-group` | `CreateGroupInfoSerializer` | `{groupName, membersList:[User], photoBase64}` | `{groupId}` (the MUC room JID) |
-| `set-room-image` | `UpdateGroupImageInfoSerializer` | `{groupId, photoBase64}` | — |
-| `get-disembarked-users` | `ChatUsersStatusRequestSerializer` | `{usersList:[user wrappers]}` | per-user `{passengerChatId, passengerId, isDisembarked}` |
-
-**`chat-login` response** (`ChatLoginResponseDeserializer` → `LoginChatResponse`):
+`chat-login` response:
 
 ```json
 { "data": {
-    "accessToken":  "<base64 of  username@<domain>:<password> >",
-    "status":       "exists | notexists | locked | notallowed",
-    "terms":        "<HTML terms & conditions>",
-    "qrCodeUrl":    "<URL of this user's QR code (SVG; app swaps ext to png)>",
-    "minAgeForFullFeatures": <int>,
-    "canAddPassengers": <bool>,
-    "findMe": <bool>
+    "accessToken": "<base64 of username@<domain>:<password>>",
+    "status": "exists | notexists | locked | notallowed",
+    "terms": "<HTML>", "qrCodeUrl": "<SVG URL; app swaps ext to png>",
+    "minAgeForFullFeatures": <int>, "canAddPassengers": <bool>, "findMe": <bool>
 } }
 ```
 
-`LoginChatResponse.populateCredential` decodes `accessToken`: `Base64 → "user@domain:password"`, splits on `:`, strips the `@domain` from the username. **Those are the live XMPP credentials.**
-
-Registration policy: the app calls `chat-login` first; when status ≠ `exists` it can call `chat-register` (see `defpackage/j21.java` ~line 469 and `defpackage/jz0.java`). `minAgeForFullFeatures` gates minors (registered but restricted?). `locked` = blocked, `notallowed` = feature denied.
+- Decode `accessToken`: Base64, then split `user@domain:password` on `:` and drop `@domain`. Those are the live XMPP credentials.
+- The app calls `chat-login` first and `chat-register` only when status is not `exists`. `locked` = blocked; `notallowed` = feature denied; `minAgeForFullFeatures` gates minors.
 
 ## 5. XMPP layer
 
-All connection handling is in `co/chatsdk/xmpp/XMPPManager.java` (`b()` builds the config; class `MscXMPPTCPConnection` is a thin subclass of Smack's `XMPPTCPConnection`).
-
-**Connection parameters:**
-
-| Parameter | Value |
+| Setting | Value |
 |---|---|
-| Host / Port / Domain | from bootstrap `chat.server` / `chat.port` / `chat.domain` |
-| Overriding | a JID-style string `user@host:port` in the account overrides host/port |
-| TLS | **`SecurityMode.disabled`** — plaintext XMPP on the ship LAN |
-| Compression | disabled |
-| SASL | plain username + password from `chat-login` |
-| Resource | `Build.MODEL + ".Android" + SDK_INT` (e.g. `Pixel7.Android34`), persisted in prefs `co.chatsdk.resource` |
-| Keepalive | `<presence type=available>` every **30 s** (`XMPPManager.e()`, log tag "Keepalive inviato") |
-| Reconnection | Smack `ReconnectionManager`, policy `FIXED_DELAY`, delay **5 s** |
+| Host / port / domain | bootstrap `chat.server` / `chat.port` / `chat.domain` |
+| Override | a `user@host:port` string in the account overrides host/port |
+| TLS / compression | both disabled; plaintext on the ship LAN |
+| SASL | plain, with `chat-login` credentials |
+| Resource | `Build.MODEL + ".Android" + SDK_INT` (e.g. `Pixel7.Android34`) |
+| Keepalive | `<presence type=available>` every 30 s |
+| Reconnect | Smack `ReconnectionManager`, fixed 5 s delay |
 
-**Enabled XEPs** (managers attached in `XMPPManager` constructor / auth handler):
+XEPs in use: 0045 MUC, 0184 receipts, 0280 carbons (after auth, if supported), 0085 chat states, 0333 chat markers, 0191 blocking, 0202 entity time. Names and avatars come from a vCard-lite.
 
-- XEP-0045 Multi-User Chat (groups; `XMPPMUCManager`)
-- XEP-0184 Delivery Receipts (`DeliveryReceiptManager`)
-- XEP-0280 Message Carbons (enabled after auth when supported — multi-device sync)
-- XEP-0085 Chat States (typing indicator; `XMPPTypingIndicatorManager`)
-- XEP-0333 Chat Markers (delivered/read; `chat_markers` package present)
-- XEP-0191 Blocking Command (blocklist checked when adding contacts)
-- XEP-0203 / push routing hint (see custom extension below)
-- vCard-lite (name/avatar) cached locally in Room (`VCardLight{entityId,name,imageUrl}`)
+**Sending a message:**
 
-**Sending a message** (`defpackage/h01.java`):
-
-1. Build Smack `Message`; `stanzaId` = app-local message UUID.
-2. `body` = text, or the literal `"Photo"` / `"Video"` for media messages.
-3. Attach `<extras xmlns="co:chatsdk:message">` carrying `<message-type>` plus every metadata key/value of the message object (custom fields ride here).
-4. For media attach `<x xmlns="p1:s3filetransfer" name="<file name>" fileid="<id>"/>`.
-5. Always attach a push hint: `<x xmlns="p1:push:custom" key="aps.alert.title" value="<thread display name>"/>` — the server uses this to fan out push notifications to offline recipients.
-6. Route: 1:1 thread (type 2) → Smack chat2 `ChatManager.chatWith(bareJid).send(msg)`; group thread (type 1) → `MultiUserChat.sendMessage(msg)`.
-
-Resulting stanza (1:1, text):
+1. `stanzaId` = app-local message UUID.
+2. `body` = text, or the literal `"Photo"` / `"Video"` for media.
+3. Add `<extras xmlns="co:chatsdk:message">` with `<message-type>` and every message metadata key/value.
+4. Media also gets `<x xmlns="p1:s3filetransfer" name="<file>" fileid="<id>"/>`.
+5. Always add `<x xmlns="p1:push:custom" key="aps.alert.title" value="<thread name>"/>`. The server uses it to push to offline recipients; without it they get no push.
+6. 1:1 goes through Smack chat2 `chatWith(bareJid)`; groups through `MultiUserChat.sendMessage`.
 
 ```xml
 <message id="<uuid>" to="<peer-bare-jid>" type="chat">
   <body>hello</body>
-  <extras xmlns="co:chatsdk:message">
-    <message-type>Text</message-type>
-    <!-- …other message meta key/values… -->
-  </extras>
+  <extras xmlns="co:chatsdk:message"><message-type>Text</message-type></extras>
   <x xmlns="p1:push:custom" key="aps.alert.title" value="John"/>
 </message>
 ```
 
-**Groups (XEP-0045):**
+**Groups:** `create-group` returns the room JID; members join it as a normal MUC. Nickname = display name. History = last 20 stanzas, or `since` the last-seen time corrected by server time (XEP-0202). Invites are standard MUC mediated invites. Remove a member with `set-room-affiliation` `affiliation:"none"`.
 
-- Created via HTTP `create-group` → returns the room JID (`groupId`); the client then joins through `MultiUserChatManager.getMultiUserChat(roomJid)`.
-- Join config (`defpackage/e19.java`): nickname = the user's display name; history = last **20 stanzas**, or `since` = last-seen date corrected by server time (XEP-0202 EntityTime).
-- Invitations arrive as normal MUC mediated-invite stanzas and surface through `XMPPMUCManager`'s invitation listener.
-- Removing a member = HTTP `set-room-affiliation` with `affiliation:"none"`.
-- Local thread model: `Thread.type` 1 = group, 2 = 1:1 (ChatSDK GreenDAO entities).
+**Contacts and presence:**
 
-**Contacts & presence:**
+- Adding a contact = roster subscribe/accept, after checking the XEP-0191 blocklist.
+- Each user's QR (URL from `chat-login`) encodes their chat identity; scanning it adds the contact.
+- After auth the app sends `<presence type="available" status="…" priority="1"/>`.
+- `find-me` controls whether other guests can discover you.
+- `get-disembarked-users` is polled to gray out guests who left the ship.
 
-- Adding a contact = ChatSDK `addContact(user, ConnectionType.Contact)` (roster subscribe + accept); the blocklist (XEP-0191) is consulted first (`QrCodeChatScan.lambda$handleQrCode$2`).
-- The in-app QR encodes the peer's chat identity (scanned → `MscChatUserWrapper.builder(user)`); each user's QR is generated server-side and its URL returned by `chat-login` (`qrCodeUrl`).
-- Presence broadcast after auth: `<presence type="available" status="<user status>" priority="1"/>` with a custom mode from `PresenceHelper`.
-- "Find me" privacy flag (`find-me` JSON-RPC / `msc.chat/get-find-me`) controls discoverability by other guests.
-- Disembark status is polled via `get-disembarked-users` so the UI can gray out people who left the ship.
+## 6. File transfer
 
-## 6. File transfer (photos/videos)
+1. Compress the media, then take its MD5.
+2. IQ get `<query xmlns="p1:s3filetransfer" md5="<md5>"/>`. The result embeds JSON with `upload` (URL) and `fileid`.
+3. HTTP PUT the file to `upload` with header `Content-MD5: <md5>`.
+4. Send the chat message with the `p1:s3filetransfer` element (body `"Photo"`/`"Video"`).
+5. Receivers resolve `fileid` to a `download` URL and fetch it over HTTP.
 
-Flow (`defpackage/l01.java`, `defpackage/k01.java`, `co/chatsdk/xmpp/utils/CompressorWrapper.java`):
+Size limits come from the bootstrap.
 
-1. Client computes the file's **MD5**, compresses/resizes media first.
-2. Sends an IQ **get** to the server: `<query xmlns="p1:s3filetransfer" md5="<md5>"/>` (`defpackage/yz6.java`).
-3. Server answers with an **upload URL** and a **fileid** (parsed by `FileSharingUrlDeserializer` from JSON embedded in the IQ result: keys `upload`, `fileid`).
-4. Client **HTTP PUT**s the file to the upload URL with header `Content-MD5: <md5>` (`k01` → `im5` request).
-5. Client sends the chat message with `<x xmlns="p1:s3filetransfer" name="…" fileid="…"/>` (body = "Photo"/"Video").
-6. Receivers resolve `fileid` → download URL (`FileDownloadUrl{download, fileid}`) and fetch over HTTP.
+## 7. Not needed for chat
 
-Upload size limits come from the bootstrap (`maxUploadFileSize/Video/Audio/ProfilePhoto`).
+`msc.messaging/get-inbox` and `get-message/{id}` are the ship's system notification inbox. Offline push uses FCM plus Pushy (MQTT; endpoint in bootstrap `PushyConfig.apiEndpoint`).
 
-## 7. The inbox / notification side-channel
+## 8. Recipe for a custom client (onboard, ship Wi-Fi)
 
-`msc.messaging/get-inbox` and `get-message/{id}` are the app's *system* inbox (notifications from the ship), distinct from guest-to-guest chat. Push when offline is via FCM plus **Pushy** (MQTT-based) with its endpoint configured in the generic bootstrap (`PushyConfig.apiEndpoint`). Not needed for a chat-only client.
+1. **Base URL:** ship DNS resolves `api.mscsmartship.com` onboard. Safer: capture it once from the official app on day one and store it per ship. Read `chat.{server,port,domain}` from the bootstrap.
+2. **Auth:** log in through `msc.auth` with the guest's cruise credentials to get the Bearer token. The payload is not traced yet.
+3. **Chat account:** `chat-login`, then decode `accessToken`.
+4. **Connect:** Smack fits, since every extension above is stock Smack. No TLS, resource `<model>.Android<sdk>`, presence every 30 s.
+5. **Travel-party group:** one member calls `create-group`; everyone joins the returned room (history 20). `set-room-affiliation` removes people.
+6. **Extras:** mirror `co:chatsdk:message` (at least `<message-type>`) only if the official app must render your messages. Keep `p1:push:custom` or offline members get no push.
+7. Contacts, QR, typing and receipts are optional; a group-only client can skip the roster.
 
-## 8. Integration recipe for a custom UI
+Shortcuts:
 
-Minimal steps for an Android client reusing MSC's backend (all onboard, on ship Wi-Fi):
+- An off-the-shelf XMPP client (e.g. Conversations) will likely work with steps 1–4 and can join the room. Use it as a sanity test before building anything.
+- With TLS off, a LAN capture of the official app shows every stanza in clear. That is the fastest way to close the unknowns below.
 
-1. **Discover the base URL.** Either hardcode/capture the ship's bootstrap host (ship DNS resolves `api.mscsmartship.com` onboard; the QR flow below avoids guessing) or, more robustly, capture it once from the official app on the first day (any HTTP logger) and ship it as a constant per ship. `GET/POST …/api/jsonws/msc.bootstrap/get-bootstrap` → read `chat.{server,port,domain}`.
-2. **Authenticate** with the guest's cruise credentials through `msc.auth` (the same login the app performs at embarkation) to obtain the Bearer token. *(Exact `msc.auth` payload was not fully traced — see §9.)*
-3. **Provision the chat account:** POST `msc.chat` with `{"method":"chat-login","jsonrpc":"2.0","params":{}}` and the Bearer header; decode `data.accessToken` (Base64 → `user@domain:password`).
-4. **Connect XMPP** with any library (on Android, Smack is a natural fit since the protocol extensions above are all standard Smack features): host/port/domain from step 1, credentials from step 3, no TLS, resource `<model>.Android<sdk>`, send presence every 30 s.
-5. **Group per travel-party:** one member calls `create-group` (name + initial members) → everyone joins the returned room (XEP-0045, history 20). Membership thereafter behaves like any MUC room; `set-room-affiliation` removes people.
-6. **Extras namespace:** mirror `<extras xmlns="co:chatsdk:message">` only if you want the official app to render your messages correctly (include at least `<message-type>`); otherwise your client can define its own payload, but messages sent *without* the push extension simply won't trigger push notifications for offline recipients.
-7. Contacts/QR and typing/receipts are optional niceties; a group-only client can ignore the roster entirely.
+## 9. Unknowns to verify onboard
 
-Interoperability shortcuts worth knowing:
+1. Real `chat.server` (host vs IP) and port per ship.
+2. `msc.auth` request shape and token exchange.
+3. XMPP server software. `p1:` namespaces suggest a vendor module (ejabberd-style).
+4. QR content format (JID, deep link or booking ref).
+5. Whether accounts are pre-provisioned at check-in or `chat-register` is ever needed.
+6. Whether the server requires the `extras` / `p1:push:custom` elements for delivery, and how push differs for non-app users.
+7. Rate limits, max group size, and whether rooms last the whole cruise.
 
-- A regular off-the-shelf XMPP client (e.g. Conversations) will likely connect with just steps 1–4 and could join the MUC room — useful as a quick onboard sanity test before building anything.
-- Because TLS is disabled, an onboard packet capture of the official app (tcpdump on a rooted device, or Wireshark on the LAN) will show every stanza in clear — the fastest way to fill the §9 gaps on embarkation day.
-
-## 9. Unknowns — things to verify onboard
-
-1. **Actual `chat.server` value** (hostname vs IP) and **port** per ship — only readable from a live bootstrap response.
-2. **`msc.auth` request shape** (exact credential payload / token exchange) — traced only to the service name; capture on day one or decompile further (`defpackage` auth flow classes).
-3. **XMPP server software** (ejabberd/MongooseIM/Openfire…) — determines tolerance for edge-case stanzas; the `p1:s3filetransfer` IQ suggests a custom module, `p1:` prefixes are vendor-style.
-4. **QR code content format** (JID vs deep link vs booking ref) — generated server-side; scan one with any QR reader.
-5. Whether `chat-register` is ever required in practice or accounts are pre-provisioned at check-in (`status: "exists"` on first login suggests pre-provisioning).
-6. Whether the server enforces the `extras`/`p1:push:custom` extensions for delivery (probably not) and how it routes push for app users vs non-app users.
-7. Rate limits, max group size, and whether MUC rooms persist for the whole cruise.
-
-## 10. Reproducing this analysis
+## 10. Reproducing
 
 ```bash
-# APK bundle → split APKs
 unzip mscforme.apk -d apks/
-# Assets (config, certs, URL catalog)
 unzip apks/base.apk 'classes*.dex' 'assets/*' -d extracted/
-# Decompile (limit memory: this host OOMs with default settings)
-jadx --no-debug-info --no-res --threads-count 4 -d jadx-out apks/base.apk   # JAVA_OPTS=-Xmx3g
+# This host OOMs with jadx defaults: cap threads and heap.
+JAVA_OPTS=-Xmx3g jadx --no-debug-info --no-res --threads-count 4 -d jadx-out apks/base.apk
 ```
 
-Evidence map (paths under the jadx output):
+Where to look (under the jadx output):
 
 | Finding | File |
 |---|---|
-| XMPP connection config, TLS disabled, keepalive | `sources/co/chatsdk/xmpp/XMPPManager.java` |
-| ChatSDK bootstrap wiring (domain/host/port) | `sources/defpackage/u11.java` (~line 355) |
-| JSON-RPC body format | `sources/com/accenture/base/connectivity/parse/BaseWizardSerializer.java` |
-| Method-name mapping | `sources/com/accenture/msc/connectivity/parse/ChatLoginRequestSerializer.java` etc. |
-| Login response + credential decode | `sources/com/accenture/msc/model/instantMessaging/LoginChatResponse.java` |
-| Bootstrap `chat` JSON keys | `sources/com/accenture/msc/connectivity/parse/BootstrapConfigDeserializer.java` (~line 240) |
-| Message send flow + stanza extensions | `sources/defpackage/h01.java` |
-| File upload IQ + PUT | `sources/defpackage/l01.java`, `sources/defpackage/yz6.java`, `sources/defpackage/k01.java` |
-| MUC join/history config | `sources/defpackage/e19.java` |
+| XMPP config, TLS off, keepalive | `sources/co/chatsdk/xmpp/XMPPManager.java` |
+| Bootstrap to ChatSDK wiring | `sources/defpackage/u11.java` (~line 355) |
+| JSON-RPC body | `sources/com/accenture/base/connectivity/parse/BaseWizardSerializer.java` |
+| Method names | `sources/com/accenture/msc/connectivity/parse/ChatLoginRequestSerializer.java` and siblings |
+| Credential decode | `sources/com/accenture/msc/model/instantMessaging/LoginChatResponse.java` |
+| Bootstrap `chat` keys | `sources/com/accenture/msc/connectivity/parse/BootstrapConfigDeserializer.java` (~line 240) |
+| Message send and extensions | `sources/defpackage/h01.java` |
+| File upload IQ and PUT | `sources/defpackage/l01.java`, `sources/defpackage/yz6.java`, `sources/defpackage/k01.java` |
+| MUC join and history | `sources/defpackage/e19.java` |
+| Bearer header | `sources/defpackage/cl3.java` |
 | Endpoint catalog | `extracted/assets/environments/urls.properties` |
-| Ship base-URL chain | `extracted/assets/environments/{state,ship,env}/*.properties` |
-| Bearer header injection | `sources/defpackage/cl3.java` |
+| Ship base-URL chain | `extracted/assets/environments/` (`state`, `ship`, `env` properties) |
 
-## 11. Responsible-use notes
+## 11. Responsible use
 
-- This is interoperability research for personal use by paying guests on their own cruise; the backend is a free service MSC provides to all guests. Still, MSC's app terms likely prohibit unofficial clients — treat this as "use at your own risk", don't hammer the ship server, and don't circumvent the `find-me`/blocking privacy controls for other guests.
-- **Privacy caveat for the group's own messages:** the XMPP stream is unencrypted on the ship Wi-Fi (`SecurityMode.disabled`). Anyone on the guest LAN with a sniffer can potentially read stanzas. Assume the ship's chat is not private from the ship's IT staff, and possibly from other technically-inclined guests. For sensitive coordination, treat it accordingly.
-- The age-gating (`minAgeForFullFeatures`) and blocking features exist for passenger-safety reasons; a custom client should preserve blocking behavior if it grows beyond a private group tool.
+- Personal interoperability use by paying guests only. MSC's terms likely bar unofficial clients: use at your own risk and do not hammer the ship server.
+- Never bypass `find-me` or blocking for other guests. Keep blocking if the client grows past a private group tool; it and the age gate exist for passenger safety.
+- The XMPP stream is unencrypted on ship Wi-Fi. Ship IT, and maybe other guests, can read it. Do not use it for sensitive messages.
