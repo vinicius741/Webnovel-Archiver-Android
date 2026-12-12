@@ -205,7 +205,7 @@ So four slots gain 43% and two gain 60%.
 The front model gets 2 ONNX Runtime threads; OpenVINO's threads are not pinned, since pinning fights
 ONNX Runtime's. A model that loads while memory allows one slot takes one stream (faster there, and
 0.4-0.7 GB smaller), so the memory governor's shrink-by-reloading also drops the second stream. The
-load cost starts at 1.6 GB instead of 0.9 GB and is learned from there. After an idle unload the
+load cost starts at 1.3 GB instead of 0.9 GB and is learned from there. After an idle unload the
 server holds about 100 MB, 36 MB of it private; the rest is OpenVINO's library pages, which the
 system can reclaim.
 
@@ -229,6 +229,21 @@ With four sentences at once on the Mac it held 2.4 GB instead of 3.8 GB. The C A
 wrap that method, so `openvino.rs` calls the C++ symbol with the object inside the C handle; it does
 so only on OpenVINO 2026.4, the release `setup.sh` pins and whose handle layout was checked, and
 leaves the memory held on any other.
+
+That was not all it held. OpenVINO and oneDNN also cache compiled code per input shape, and every
+sentence length is a new shape: over a long session on Bazzite (2026-12-11) the worker climbed to the
+5.3 GB `MemoryMax`, stalled there and was killed, and `release_memory()` gave none of it back. So the
+fast path sets `CPU_RUNTIME_CACHE_CAPACITY=0` and caps oneDNN's cache at 64 entries
+(`ONEDNN_PRIMITIVE_CACHE_CAPACITY`), runs at most as many sentences inside OpenVINO as it has streams
+(the other slots do their front-model work meanwhile), and drops the buffers again after a sentence of
+about 20 s or more. Over 120 sentences of different lengths, four at once, on Bazzite:
+
+| | Worker memory after 30 / 60 / 90 / 120 sentences | Speed |
+|---|---|---|
+| Before | 2321 / 2836 / 3081 / 3646 MB | 10.64x |
+| Capped | 1723 / 1762 / 1761 / 1827 MB | 10.59x |
+
+OpenVINO's Apple silicon library has the same settings, but this has not been measured on the Mac yet.
 
 It applies on x86-64 with AVX-512 BF16 and on Apple silicon (`fast::layout`), when `lib/openvino`
 and the model's `fast/` folder, split for that precision, exist. `setup.sh` installs both there
@@ -310,7 +325,7 @@ In order, as memory runs out:
 | Level | When | What the server does |
 |---|---|---|
 | Normal | Available above the reserve | Slots = those already paid for + as many more as fit above the reserve (learned cost per slot, 256 MB to start), up to `--max-slots`. |
-| Low | Available under the reserve; PSI `some` ≥ 20% or macOS "warning" (one slot fewer); PSI `full` ≥ 10% (one slot) | **Free first:** new sentences are held back for up to 3 s (at most every 30 s) so the running ones finish and the worker frees its between-sentence buffers; an idle model unloads after 60 s instead of 5 min. **Then slow down:** one slot fewer per slot's worth of memory under the reserve, at least one. When slots sit two or more below what the worker grew for (or at one with more grown) for 10 s, the worker is **recycled** at the smaller size and keeps that slot count, if the reload fits; recycles are 60 s apart, doubling to 10 min when they keep coming. Kokoro v1.0 loads its normal path (about 0.7 GB less, same audio, 7.7x instead of 11x) when the fast path does not fit. |
+| Low | Available under the reserve; PSI `some` ≥ 20% or macOS "warning" (one slot fewer); PSI `full` ≥ 10% (one slot) | **Free first:** new sentences are held back for up to 8 s (at most every 30 s) so the running ones finish and the worker frees its between-sentence buffers; an idle model unloads after 60 s instead of 5 min. **Then slow down:** one slot fewer per slot's worth of memory under the reserve, at least one. When slots sit two or more below what the worker grew for (or at one with more grown) for 10 s, the worker is **recycled** at the smaller size and keeps that slot count, if the reload fits; recycles are 60 s apart, doubling to 10 min when they keep coming. Kokoro v1.0 loads its normal path (about 0.4 GB less, same audio, 7.7x instead of 11x) when the fast path does not fit, and is recycled back to the fast path once that has fitted with 384 MB to spare for 15 s at the Normal level (likewise a fast path loaded with one stream). It stays on the normal path if OpenVINO itself failed to load. |
 | Critical | Available under the stop line, PSI `full` ≥ 10% with available under the reserve, or macOS "critical" | **Stops generating.** Requests get `503` + `Retry-After: 20`; the worker ends as soon as running sentences finish. |
 | Emergency | Available under the emergency line, or PSI `full` ≥ 40% | The worker is killed at once; its sentences get `503` and the app retries them. |
 
@@ -323,18 +338,19 @@ the rule that fired (`/v1/status` shows it as `memory.reason`); slot changes alo
 
 Hysteresis: a level is left only when memory clears its line by 384 MB, and PSI once it falls to half
 its threshold. A model loads only when its variant's learned load cost (a measured peak, first sentence
-included; 900 MB and 1600 MB to start) fits above the stop line, and not within 15 s of leaving
+included; 900 MB and 1300 MB to start) fits above the stop line, and not within 15 s of leaving
 Critical. That cooldown doubles, up to 5 minutes, each time a reload is followed by another stop within
 a minute. A worker that dies (killed by the kernel, crashed) is forgotten at once, its sentences answer
 `503`, and the next one starts after 15 s, doubling up to 5 minutes if they keep dying. A worker that
 dies while loading counts as memory (`503`); only a load error the worker reports counts toward "broken"
 (`500` after two in a row). A worker that does not finish loading within 90 s, or hangs on a sentence for
-5 minutes, is killed. The learned costs drift back toward the defaults at each load, and while the
-model is unloaded what the learned load cost holds above its default halves every minute (one long
+5 minutes, is killed. The learned costs drift back toward the defaults at each load, and while a
+variant is unloaded what its learned load cost holds above its default halves every minute (one long
 sentence once kept Kokoro v1.0 at the 4 GB cap and refused every load on Bazzite with 4.6 GB available).
-`/v1/status` shows each model's `loadCostMb`, `variant`, `workerMb`, `workerSwapMb`, `lost`,
+`/v1/status` shows each model's `loadCostMb`, `variant`, `fastStreams`, `workerMb`, `workerSwapMb`, `lost`,
 `recycles` and `pauses`. A process cgroup limit (systemd `MemoryMax`, a container) caps slots to what
-fits under it, separately from the machine's reserve. An idle model is unloaded after 5 minutes. It
+fits under it, separately from the machine's reserve: one slot fewer once less than a slot's worth is
+left, and one slot under 128 MB (or a quarter of a slot's cost). An idle model is unloaded after 5 minutes. It
 reloads in about a second (0.9-1.5 s measured with workers) on the next request, and `/v1/info`
 starts loading it ahead of the first sentence. A sentence whose client hung up while it waited for a
 slot (the app paused or switched) is dropped instead of generated.
@@ -379,7 +395,7 @@ grouped `xxxx-xxxx-xxxx`, and compared case-insensitively.
 - `GET /v1/info[?model=NAME]`: `{protocol, model, models, sampleRate, workers, threadsPerWorker, name, server, version, memory}`.
   `models` (3.0) lists the installed models, with Phonon's voice names; `model` stays
   `kokoro-en-v0_19` for older apps. `?model=` preloads that model.
-  `workers` is the most sentences at once (the app keeps one more in flight; the rest wait in the
+  `workers` is the most sentences at once (the app keeps up to two more in flight; the rest wait in the
   server for a slot, up to 60 s).
 - `POST /v1/synthesize` with `{"text", "model", "speakerId"}` (Kokoro) or `{"text", "model", "voice"}`
   (Phonon); no `model` means `kokoro-en-v0_19`. A model or voice the server lacks is a 400.
@@ -398,12 +414,12 @@ grouped `xxxx-xxxx-xxxx`, and compared case-insensitively.
 | `reachServer` (in `NarrationServerClient.kt`) | Connects on the first address that answers: the local network first, then Tailscale (`NarrationServerPlanning.routes`). The local address gets a 2.5 s connect timeout while Tailscale is left to try, since away from home it usually does not answer at all. When neither answers, one message covers both; a server that answered (wrong token, another model) is reported over one that could not be reached. Used to open generation, by the connection test, and by the online check. |
 | `NarrationServerMonitor` | The online check. While Audio generation is visible, the screen asks every 5 s for the computers not checked in the last 30 s; each check calls `GET /v1/status` on each address in turn (10 s read timeout), which checks the token but neither loads the model nor keeps a Mac awake. Rows read "Online · local network", "Online · Tailscale", "Offline", "Online · … · wrong token" or "stopped, short of memory", with a coloured dot and both addresses. A connection test records its result too. |
 | `NarrationServerClient` | HTTP/1.1 over a plain socket, with kept-alive connections reused across sentences (one per sentence in flight, dropped after 45 s idle), so a chapter costs a handful of TCP and Tailscale handshakes instead of one per sentence. A reused connection the server closed is retried once on a fresh one. Cancelling closes the socket. A `503` becomes `NarrationServerBusy` (`retryAfterMs`, `stopped`). It deliberately bypasses Android's cleartext policy, which would otherwise have to allow plain HTTP for the whole app. Tailscale encrypts the traffic. On a home LAN it is plain HTTP with a token. |
-| `NarrationServerPlanning` | Compatibility (protocol 1, model `kokoro-en-v0_19`), sentences in flight (one per model copy plus one, at most 9), form checks, and the test summary. |
+| `NarrationServerPlanning` | Compatibility (protocol 1, model `kokoro-en-v0_19`), sentences in flight (one per slot plus two, or plus one at a single slot, at most 9), form checks, and the test summary. |
 | `AndroidNarrationSynthesizers` | A Kokoro job goes to the chosen computers when there are any. `location(voice)` (`NarrationPlaces.locationKey`) changes when the choice, the fallback, or a chosen server's addresses or token change. Android-engine voices always generate on the phone. |
 | `NarrationPlacePool` | The chosen computers as one synthesizer (see [Several computers](#several-computers)). Its `parallelism` is the sum of their slots, so the generator keeps that many sentences in flight; each sentence goes to the computer with the most free slots. |
 | `RemoteKokoroPlace` (in `NarrationSynthesizers.kt`) | One computer in the pool. Prepares the text with `KokoroTextPlanning.spokenText`, as the phone does, and sends it. It uses the phone's voice key (`KokoroVoices.voiceKey`), so clips from the phone and the computers are interchangeable and mix within a chapter. One retry on a dropped connection, after finding the computer again through `reachServer` (so leaving home mid-chapter moves to Tailscale instead of failing over). Sentences that failed together reconnect once, and when that reconnection fails the others fail at once instead of each trying again. A `503` goes up to the pool. |
-| `NarrationGenerator` | Keeps `parallelism` sentences unanswered and writes clips in order. It starts sentences up to three per slot ahead of the one being written (`ClipsAhead`), so a finished clip waiting for its turn never holds a slot (see [Looking ahead](#looking-ahead)). At each sentence it checks the job and the place: choosing another place switches at the next sentence and keeps the clips. A `NarrationServerProblem` (unreachable, wrong token, wrong model) **pauses the queue** with the reason and `pausedForServer`, instead of failing every job. Choosing a place resumes it, and so does Resume. A 400 or 500 for one sentence is retried once, then fails only that chapter. Generation speed is recorded per place (`engine@serverId`). |
-| `NarrationProgress.waitingFor` | While every chosen computer has stopped for memory, or none can be reached, the banner reads "Waiting for <name> · 40%" with the reason, and so do the queue row and the notification. While another computer still generates, nothing is shown. Fewer slots are not shown either: sentences just take turns. A computer stopped for 15 minutes counts as out, so with no other place left generation pauses with the reason (`pausedForServer`) and the phone does not stay awake polling for hours. Each computer's slots follow its `X-Slots` (slots + 1). |
+| `NarrationGenerator` | Keeps `parallelism` sentences unanswered and writes clips in order. Trimming and AAC encoding run on two background threads after the answer, so they hold neither a slot nor the next request. It starts sentences up to three per slot ahead of the one being written (`ClipsAhead`), so a finished clip waiting for its turn never holds a slot (see [Looking ahead](#looking-ahead)). At each sentence it checks the job and the place: choosing another place switches at the next sentence and keeps the clips. A `NarrationServerProblem` (unreachable, wrong token, wrong model) **pauses the queue** with the reason and `pausedForServer`, instead of failing every job. Choosing a place resumes it, and so does Resume. A 400 or 500 for one sentence is retried once, then fails only that chapter. Generation speed is recorded per place (`engine@serverId`). |
+| `NarrationProgress.waitingFor` | While every chosen computer has stopped for memory, or none can be reached, the banner reads "Waiting for <name> · 40%" with the reason, and so do the queue row and the notification. While another computer still generates, nothing is shown. Fewer slots are not shown either: sentences just take turns. A computer stopped for 15 minutes counts as out, so with no other place left generation pauses with the reason (`pausedForServer`) and the phone does not stay awake polling for hours. Each computer's slots follow its `X-Slots` (slots + 2, or + 1 at a single slot). |
 | `feature/narration/NarrationServersUi.kt` | The **Generate on** section of Audio generation: chips for "This phone" and each computer, any number of computers chosen at once (`NarrationServerPlanning.tapGenerateOn`), a row per computer with its online status (`ServerRows`, redrawn in place as checks return), Add / Edit / Test / Remove. The test sends one sentence per model copy at once and reports the total speed. The banner and queue rows read "Generating on <name>", or "Mac + Bazzite" while several share a chapter. Speeds are kept per computer and per combination (`kokoro@mac+bazzite`); a combination not measured yet adds up its computers' speeds for the estimate. |
 
 ## Several computers

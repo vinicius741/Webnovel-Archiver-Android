@@ -2,7 +2,9 @@ package com.vinicius741.webnovelarchiver.narration
 
 import com.vinicius741.webnovelarchiver.tts.TtsPcmClip
 import com.vinicius741.webnovelarchiver.tts.TtsWavWriter
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.asCoroutineDispatcher
 import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -20,6 +22,9 @@ import org.junit.Rule
 import org.junit.Test
 import org.junit.rules.TemporaryFolder
 import java.io.File
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.Executors
+import java.util.concurrent.TimeUnit
 
 @OptIn(ExperimentalCoroutinesApi::class)
 class NarrationGeneratorTest {
@@ -700,5 +705,55 @@ class NarrationGeneratorTest {
             assertEquals(listOf("Second sentence.", "Third sentence."), synthesizers.spoken)
             assertEquals(2, synthesizers.opened)
             assertNotNull(store.pack("s", "c"))
+        }
+
+    @Test
+    fun clipEncodingRunsOffTheDispatchLoopWithoutHoldingAServerSlot() =
+        runTest {
+            val encodeStarted = CompletableDeferred<Unit>()
+            val allowEncodeFinish = CountDownLatch(1)
+            val slowCodec =
+                object : NarrationClipCodec {
+                    override fun supports(sampleRate: Int) = true
+
+                    override fun encode(clip: TtsPcmClip): NarrationEncodedClip {
+                        encodeStarted.complete(Unit)
+                        allowEncodeFinish.await(5, TimeUnit.SECONDS)
+                        return NarrationEncodedClip(
+                            NarrationClipFormat.CODEC_AAC_LC,
+                            clip.sampleRate,
+                            clip.frames,
+                            0,
+                            byteArrayOf(1),
+                            listOf(clip.pcm),
+                        )
+                    }
+
+                    override fun decode(clip: NarrationEncodedClip) = clip.units.firstOrNull() ?: ByteArray(0)
+                }
+            val encodedStore = NarrationStore(folder.newFolder("encoded"), slowCodec).apply { load() }
+            val encodeExecutor = Executors.newFixedThreadPool(2)
+            val encodeDispatcher = encodeExecutor.asCoroutineDispatcher()
+            try {
+                val secondStarted = CompletableDeferred<Unit>()
+                source.title = null
+                source.sentences = listOf("First.", "Second.")
+                synthesizers.where = "bazzite"
+                synthesizers.inFlight = 1
+                synthesizers.onSpeak = { if (it == "Second.") secondStarted.complete(Unit) }
+                val asyncGenerator = NarrationGenerator(encodedStore, queue, source, synthesizers, encodeContext = encodeDispatcher)
+                val job = enqueue()
+                val run = launch { asyncGenerator.runJob(job) }
+                encodeStarted.await()
+                // Even with 1 slot and clip 0 still encoding, clip 1 must already have been dispatched.
+                secondStarted.await()
+                allowEncodeFinish.countDown()
+                run.join()
+                assertNotNull(encodedStore.pack("s", "c"))
+            } finally {
+                allowEncodeFinish.countDown()
+                encodeDispatcher.close()
+                encodeExecutor.shutdownNow()
+            }
         }
 }

@@ -324,11 +324,11 @@ private class RemoteKokoroPlace(
     override val name: String get() = server.name
 
     /**
-     * Follows the server: one sentence more than the slots it allows right now (so a slot never idles
-     * while the next request travels), never more than at the start.
+     * Follows the server: two queued ahead when multiple slots run (one ahead at one slot), never
+     * more than at the start.
      */
     override val slots: Int
-        get() = client?.serverSlots?.let { (it + 1).coerceIn(1, maxInFlight) } ?: maxInFlight
+        get() = client?.serverSlots?.let { NarrationServerPlanning.inFlightForSlots(it, maxInFlight) } ?: maxInFlight
 
     override suspend fun connect(checkMemory: Boolean) {
         rerouting.withLock {

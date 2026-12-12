@@ -63,10 +63,15 @@ class NarrationServerPlanningTest {
     }
 
     @Test
-    fun inFlightIsOnePerModelCopyPlusOneWithinBounds() {
+    fun inFlightQueuesTwoAheadForMultiSlotServersAndOneAheadForSingleSlot() {
         assertEquals(2, NarrationServerPlanning.inFlight(NarrationServerInfo(workers = 0)))
-        assertEquals(5, NarrationServerPlanning.inFlight(NarrationServerInfo(workers = 4)))
+        assertEquals(2, NarrationServerPlanning.inFlight(NarrationServerInfo(workers = 1)))
+        assertEquals(4, NarrationServerPlanning.inFlight(NarrationServerInfo(workers = 2)))
+        assertEquals(6, NarrationServerPlanning.inFlight(NarrationServerInfo(workers = 4)))
         assertEquals(NarrationServerPlanning.MAX_IN_FLIGHT, NarrationServerPlanning.inFlight(NarrationServerInfo(workers = 32)))
+        assertEquals(2, NarrationServerPlanning.inFlightForSlots(1, cap = 6))
+        assertEquals(5, NarrationServerPlanning.inFlightForSlots(3, cap = 6))
+        assertEquals(6, NarrationServerPlanning.inFlightForSlots(4, cap = 6))
     }
 
     @Test

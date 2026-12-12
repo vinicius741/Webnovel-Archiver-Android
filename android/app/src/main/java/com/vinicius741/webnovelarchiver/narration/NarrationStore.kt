@@ -120,6 +120,29 @@ class NarrationStore internal constructor(
     ): File = File(versionDir, "$name.$LEGACY_CLIP_EXTENSION").takeIf(File::isFile) ?: File(versionDir, "$name.$CLIP_EXTENSION")
 
     /**
+     * Compresses [clip] when the codec takes it, else frames it as legacy PCM, ready to write.
+     * Stateless per call, so callers may run it off the sequential write loop while more sentences
+     * are in flight.
+     */
+    internal fun prepareClip(clip: TtsPcmClip): ByteArray {
+        val encoded =
+            codec?.let { codec ->
+                runCatching { codec.encode(clip) }
+                    .onFailure { Timber.w(it, "Narration clip encode failed; storing PCM") }
+                    .getOrNull()
+            }
+        return encoded?.let(NarrationClipFormat::write) ?: NarrationClipFormat.legacy(clip.sampleRate, clip.pcm)
+    }
+
+    /** Writes clip bytes from [prepareClip] under a temporary name and renames them into place. */
+    internal fun writePreparedClip(
+        file: File,
+        bytes: ByteArray,
+    ) {
+        writeAtomically(file, bytes)
+    }
+
+    /**
      * Writes a clip under a temporary name and renames it, so a present clip is always whole. It is
      * compressed when the codec takes it, else stored as PCM.
      */
@@ -127,13 +150,7 @@ class NarrationStore internal constructor(
         file: File,
         clip: TtsPcmClip,
     ) {
-        val encoded =
-            codec?.let { codec ->
-                runCatching { codec.encode(clip) }
-                    .onFailure { Timber.w(it, "Narration clip encode failed; storing PCM") }
-                    .getOrNull()
-            }
-        writeAtomically(file, encoded?.let(NarrationClipFormat::write) ?: NarrationClipFormat.legacy(clip.sampleRate, clip.pcm))
+        writePreparedClip(file, prepareClip(clip))
     }
 
     internal fun readClip(file: File): TtsPcmClip? {

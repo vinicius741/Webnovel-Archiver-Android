@@ -61,6 +61,10 @@ class NarrationCoordinator internal constructor(
     private val queue = NarrationQueue(File(root, QUEUE_FILE))
     private val source = RepositoryNarrationSource(repository, root)
     private val generationAllowed = MutableStateFlow(false)
+
+    @OptIn(ExperimentalCoroutinesApi::class)
+    private val encodeDispatcher = Dispatchers.Default.limitedParallelism(2)
+
     private val generator =
         NarrationGenerator(
             store = store,
@@ -69,6 +73,7 @@ class NarrationCoordinator internal constructor(
             synthesizers = AndroidNarrationSynthesizers(context, builtIns) { queue.state.value.places },
             onPublished = ::onPublished,
             generationAllowed = generationAllowed,
+            encodeContext = encodeDispatcher,
         )
 
     /** Converts packs made before compression, on a background-priority thread of its own. */
