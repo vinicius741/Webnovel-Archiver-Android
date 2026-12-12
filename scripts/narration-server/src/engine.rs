@@ -70,7 +70,7 @@ pub struct Settings {
 }
 
 /// How a model loads. Kokoro v1.0 has two: its fast path, and the normal path, which speaks the same
-/// but needs about 0.7 GB less and runs slower; it is the lower-capacity way to keep going.
+/// but needs about 0.4 GB less and runs slower; it is the lower-capacity way to keep going.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Variant {
     Fast = 0,
@@ -138,6 +138,9 @@ struct State {
     variant: Variant,
     /// OpenVINO streams the loaded fast-path worker was started with; 0 on the normal path or unloaded.
     fast_streams: usize,
+    /// The last worker asked for the fast path came up on the normal one (OpenVINO would not load), so
+    /// recycling it to upgrade would only repeat that. The next ordinary load tries again.
+    fast_fell_back: bool,
     loading: bool,
     load_error: Option<String>,
     active: usize,
@@ -161,8 +164,9 @@ struct State {
     /// Learned per variant while loaded; read them through [Engine::load_cost], which lets them decay
     /// once unloaded.
     load_costs: [u64; 2],
-    /// When the model was last unloaded; None while it is loaded or before its first load.
-    unloaded_at: Option<Instant>,
+    /// When each variant was last unloaded; None while it is loaded or before its first load. Kept
+    /// apart, so the fast path's cost also decays while the normal path is the one loaded.
+    unloaded_at: [Option<Instant>; 2],
     critical_since: Option<Instant>,
     /// Since when slots have sat below what the worker grew.
     shrink_since: Option<Instant>,
@@ -240,6 +244,7 @@ impl Engine {
                 generation: 0,
                 variant: Variant::Plain,
                 fast_streams: 0,
+                fast_fell_back: false,
                 loading: false,
                 load_error: None,
                 active: 0,
@@ -255,7 +260,7 @@ impl Engine {
                 peak: 0,
                 slot_cost: memory::DEFAULT_SLOT_COST,
                 load_costs,
-                unloaded_at: None,
+                unloaded_at: [None; 2],
                 critical_since: None,
                 shrink_since: None,
                 upgrade_since: None,
@@ -398,6 +403,12 @@ impl Engine {
     /// recycling just above the stop line would turn "fewer slots" into a stop: the worker would end
     /// and the reload be refused.
     fn reload_would_fit(&self, state: &State) -> bool {
+        let room = self.room_after_unload(state);
+        self.settings.variants().iter().any(|variant| room >= state.load_costs[*variant as usize])
+    }
+
+    /// Memory above the stop line once the loaded worker ends.
+    fn room_after_unload(&self, state: &State) -> u64 {
         let freed = state.worker_memory.0;
         // Ending the worker raises Linux's available memory by what it held; macOS's figure never moved.
         let returned = if memory::AVAILABLE_INCLUDES_OWN { 0 } else { freed };
@@ -406,14 +417,14 @@ impl Engine {
         if let Some(limit_room) = state.snapshot.limit_room {
             room = room.min(limit_room + freed);
         }
-        self.settings.variants().iter().any(|variant| room >= state.load_costs[*variant as usize])
+        room
     }
 
     /// Whether a degraded worker (loaded on the normal path during a memory dip, or on the fast path
     /// with fewer OpenVINO streams than available) should recycle back up to the full fast path now.
     fn can_upgrade_to_fast(&self, state: &State) -> bool {
         let Some(fast) = &self.settings.fast else { return false };
-        if state.budget.level != Level::Normal || state.critical_since.is_some() {
+        if state.budget.level != Level::Normal || state.critical_since.is_some() || state.fast_fell_back {
             return false;
         }
         let degraded = match state.variant {
@@ -429,14 +440,7 @@ impl Engine {
         if cooling || !lost_left.is_zero() {
             return false;
         }
-        let freed = state.worker_memory.0;
-        let returned = if memory::AVAILABLE_INCLUDES_OWN { 0 } else { freed };
-        let stop = memory::effective_stop(&self.settings.policy, state.budget.swap_full);
-        let mut room = (state.snapshot.available + returned).saturating_sub(stop);
-        if let Some(limit_room) = state.snapshot.limit_room {
-            room = room.min(limit_room + freed);
-        }
-        room >= self.load_cost(state, Variant::Fast) + memory::HYSTERESIS
+        self.room_after_unload(state) >= self.load_cost(state, Variant::Fast) + memory::HYSTERESIS
     }
 
     /// Memory a load needs now: the learned cost while loaded, decaying toward the default once
@@ -444,7 +448,7 @@ impl Engine {
     fn load_cost(&self, state: &State, variant: Variant) -> u64 {
         let learned = state.load_costs[variant as usize];
         let default = self.settings.default_load_cost(variant);
-        let Some(since) = state.unloaded_at.filter(|_| state.worker.is_none()) else { return learned };
+        let Some(since) = state.unloaded_at[variant as usize] else { return learned };
         let excess = learned.saturating_sub(default) as f64;
         let halvings = since.elapsed().as_secs_f64() / LOAD_COST_HALF_LIFE.as_secs_f64();
         default + (excess * 0.5f64.powf(halvings)) as u64
@@ -469,6 +473,7 @@ impl Engine {
         match loaded {
             Ok(worker) => {
                 // The fast path falls back to the normal one by itself; learn the cost of what loaded.
+                state.fast_fell_back = variant == Variant::Fast && !worker.fast;
                 let variant = if worker.fast { Variant::Fast } else { Variant::Plain };
                 let load_cost = self.load_cost(&state, variant);
                 let used = worker.memory().unwrap_or_default();
@@ -487,7 +492,7 @@ impl Engine {
                 state.upgrade_since = None;
                 state.load_error = None;
                 state.load_failures = 0;
-                state.unloaded_at = None;
+                state.unloaded_at[variant as usize] = None;
                 state.worker_memory = used;
                 state.peak = used.0 + used.1;
                 state.grown = 0;
@@ -541,7 +546,8 @@ impl Engine {
         state.fast_streams = 0;
         state.upgrade_since = None;
         state.worker_memory = (0, 0);
-        state.unloaded_at = Some(Instant::now());
+        let variant = state.variant as usize;
+        state.unloaded_at[variant] = Some(Instant::now());
         state.counters.unloads += 1;
         drop(state);
         drop(worker);
@@ -690,15 +696,7 @@ impl Engine {
         let mut recycled = false;
         let mut upgraded = false;
         if shrunk_for_long && far_below && gap_over && !state.draining && self.reload_would_fit(&state) {
-            state.recycle_gap = match state.last_recycle {
-                Some(at) if now - at < state.recycle_gap + Duration::from_secs(120) => (state.recycle_gap * 2).min(MAX_RECYCLE_GAP),
-                _ => RECYCLE_GAP,
-            };
-            state.last_recycle = Some(now);
-            state.target = budget.slots;
-            state.draining = true;
-            state.drain_reason = "recycled to fewer slots";
-            state.counters.recycles += 1;
+            begin_recycle(&mut state, now, budget.slots, "recycled to fewer slots");
             recycled = true;
         }
         // Upgrade back to the full fast path once memory has stayed comfortably normal, so a brief
@@ -707,16 +705,11 @@ impl Engine {
         state.upgrade_since = if want_upgrade { state.upgrade_since.or(Some(now)) } else { None };
         let ready_upgrade = state.upgrade_since.is_some_and(|since| now - since >= UPGRADE_AFTER);
         if !recycled && ready_upgrade && want_upgrade && gap_over {
-            state.recycle_gap = match state.last_recycle {
-                Some(at) if now - at < state.recycle_gap + Duration::from_secs(120) => (state.recycle_gap * 2).min(MAX_RECYCLE_GAP),
-                _ => RECYCLE_GAP,
-            };
-            state.last_recycle = Some(now);
-            state.target = budget.slots;
-            state.draining = true;
-            state.drain_reason = "upgrading to fast path";
+            // Keep only the slots this worker was using: an idle one has none to carry over.
+            let in_use = state.active > 0 || state.waiting > 0;
+            let kept = if in_use { state.grown.min(budget.slots) } else { 0 };
+            begin_recycle(&mut state, now, kept, "upgrading to the fast path");
             state.upgrade_since = None;
-            state.counters.recycles += 1;
             upgraded = true;
         }
         if loaded && budget.level == Level::Critical {
@@ -872,9 +865,23 @@ fn take_worker(state: &mut State, now: Instant) -> Option<(Arc<Worker>, (u64, u6
     state.draining = false;
     state.quiet_until = None;
     state.worker_memory = (0, 0);
-    state.unloaded_at = Some(now);
+    state.unloaded_at[state.variant as usize] = Some(now);
     state.counters.unloads += 1;
     Some((worker, held))
+}
+
+/// Drains the worker so it ends and the next request loads it anew, keeping [target] slots as paid for.
+/// Recycles that keep coming soon after each other wait longer each time.
+fn begin_recycle(state: &mut State, now: Instant, target: usize, reason: &'static str) {
+    state.recycle_gap = match state.last_recycle {
+        Some(at) if now - at < state.recycle_gap + Duration::from_secs(120) => (state.recycle_gap * 2).min(MAX_RECYCLE_GAP),
+        _ => RECYCLE_GAP,
+    };
+    state.last_recycle = Some(now);
+    state.target = target;
+    state.draining = true;
+    state.drain_reason = reason;
+    state.counters.recycles += 1;
 }
 
 /// A worker died (or could not start): hold back the next one, longer if this keeps happening.
@@ -937,15 +944,15 @@ mod tests {
         // Never unloaded: the learned cost stands.
         assert_eq!(engine.load_cost(&state, Variant::Plain), 4096 * MIB);
         // Just unloaded: refused with 4 GB available (3.4 GB above the stop line).
-        state.unloaded_at = Some(Instant::now());
+        state.unloaded_at[Variant::Plain as usize] = Some(Instant::now());
         assert!(engine.choose_variant(&state).is_err());
         // Two half-lives later the excess is a quarter: 900 + 799 MB, and the load goes ahead.
-        state.unloaded_at = Some(Instant::now() - 2 * LOAD_COST_HALF_LIFE);
+        state.unloaded_at[Variant::Plain as usize] = Some(Instant::now() - 2 * LOAD_COST_HALF_LIFE);
         let cost = engine.load_cost(&state, Variant::Plain) / MIB;
         assert!((1698..=1700).contains(&cost), "{cost}");
         assert_eq!(engine.choose_variant(&state).unwrap(), Variant::Plain);
         // Long unloaded, it is back near the default.
-        state.unloaded_at = Some(Instant::now() - 10 * LOAD_COST_HALF_LIFE);
+        state.unloaded_at[Variant::Plain as usize] = Some(Instant::now() - 10 * LOAD_COST_HALF_LIFE);
         assert!(engine.load_cost(&state, Variant::Plain) < 904 * MIB);
     }
 
@@ -1096,7 +1103,59 @@ mod tests {
         let state = engine.lock();
         assert!(state.worker.is_none());
         assert_eq!(state.counters.recycles, 1);
-        assert_eq!(state.target, 4);
+        // Nothing was using it, so no slots are carried over as paid for.
+        assert_eq!(state.target, 0);
+    }
+
+    #[test]
+    fn an_upgrade_under_load_keeps_the_slots_in_use() {
+        let engine = engine_with(true);
+        engine.govern_with(machine(6 * GIB));
+        load_fake(&engine, 2);
+        {
+            let mut state = engine.lock();
+            state.variant = Variant::Plain;
+            state.active = 1;
+            state.upgrade_since = Some(Instant::now() - UPGRADE_AFTER);
+        }
+        engine.govern_with(machine(6 * GIB));
+        let state = engine.lock();
+        // The running sentence finishes first; then the fast path loads.
+        assert!(state.worker.is_some() && state.draining);
+        assert_eq!((state.target, state.counters.recycles), (2, 1));
+    }
+
+    #[test]
+    fn a_fast_path_that_does_not_load_is_not_retried_by_recycling() {
+        let engine = engine_with(true);
+        engine.govern_with(machine(6 * GIB));
+        load_fake(&engine, 1);
+        {
+            let mut state = engine.lock();
+            state.variant = Variant::Plain;
+            state.fast_fell_back = true;
+        }
+        engine.govern_with(machine(6 * GIB));
+        assert!(engine.lock().upgrade_since.is_none());
+    }
+
+    #[test]
+    fn a_high_fast_path_cost_decays_while_the_normal_path_is_loaded() {
+        let engine = engine_with(true);
+        engine.govern_with(machine(4 * GIB));
+        load_fake(&engine, 1);
+        {
+            let mut state = engine.lock();
+            state.variant = Variant::Plain;
+            // One long sentence taught the fast path the cap before it was unloaded.
+            state.load_costs[Variant::Fast as usize] = 4096 * MIB;
+            state.unloaded_at[Variant::Fast as usize] = Some(Instant::now());
+        }
+        engine.govern_with(machine(4 * GIB));
+        assert!(engine.lock().upgrade_since.is_none());
+        engine.lock().unloaded_at[Variant::Fast as usize] = Some(Instant::now() - 5 * LOAD_COST_HALF_LIFE);
+        engine.govern_with(machine(4 * GIB));
+        assert!(engine.lock().upgrade_since.is_some());
     }
 
     #[test]

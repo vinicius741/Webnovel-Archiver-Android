@@ -18,6 +18,7 @@ use crate::models::{Kind, Synth, VoiceRef};
 use crate::openvino::{self, Compiled, Core, Request};
 use crate::sherpa::{to_pcm16, Tts};
 use std::ffi::CStr;
+use std::panic::{catch_unwind, AssertUnwindSafe};
 use std::path::{Path, PathBuf};
 use std::sync::{Condvar, Mutex};
 
@@ -168,7 +169,10 @@ impl Fast {
             None => self.trunk.request().and_then(|trunk| Ok((trunk, self.tail.request()?))),
         };
         let (result, max_x_frames) = match &mut pair {
-            Ok((trunk, tail)) => self.run(trunk, tail, packed, sample_rate),
+            // A panic must still give its place back below: the worker answers it as one failed
+            // sentence and goes on, and [Pool::running] now decides who may start.
+            Ok((trunk, tail)) => catch_unwind(AssertUnwindSafe(|| self.run(trunk, tail, packed, sample_rate)))
+                .unwrap_or_else(|_| (Err("the model panicked on this sentence".to_string()), 0)),
             Err(error) => (Err(error.clone()), 0),
         };
         let oversized = max_x_frames >= LARGE_SENTENCE_FRAMES;

@@ -122,6 +122,9 @@ pub fn effective_stop(p: &Policy, swap_full: bool) -> u64 {
 ///   with available under the reserve, or macOS "critical". Stop.
 /// - Emergency (Critical too): under the emergency line, or PSI `full` ≥ 40%. Kill the model now.
 ///
+/// Under a cgroup memory limit (see [Snapshot::limit_room]) the slots are also capped to what fits
+/// there: Low with one slot fewer once less than a slot's worth is left, and with one slot near the end.
+///
 /// Swap in use does not slow anything down by itself: it only grows until a reboot, and Linux's
 /// MemAvailable already says what is left. A level is left only once memory clears its line by
 /// [HYSTERESIS], and PSI once it falls to half its threshold.
@@ -139,10 +142,9 @@ pub fn decide(s: &Snapshot, p: &Policy, previous: &Budget, paid: usize, slot_cos
         return Budget { level: machine.level.min(Level::Low), slots: 1, reason: "near the service's memory limit", ..machine };
     }
     if room < slot_cost && paid > 1 {
-        let target = paid.saturating_sub(1).max(1);
         return Budget {
             level: machine.level.min(Level::Low),
-            slots: machine.slots.min(target),
+            slots: machine.slots.min(paid - 1),
             reason: "near the service's memory limit",
             ..machine
         };

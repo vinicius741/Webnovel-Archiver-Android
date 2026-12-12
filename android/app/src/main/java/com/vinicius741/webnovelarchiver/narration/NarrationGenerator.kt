@@ -406,11 +406,14 @@ internal class NarrationGenerator(
                 // this phone trims silence and encodes AAC in parallel.
                 onAnswered()
             } ?: return null
-        return withContext(encodeContext) {
-            val trimmed = TtsPcmPlanning.trimSilence(parsed)
-            stats.add(sentence.length, trimmed.durationMs, now() - startedAt)
-            PreparedClip(empty = trimmed.pcm.isEmpty(), bytes = store.prepareClip(trimmed))
-        }
+        val renderMs = now() - startedAt
+        val prepared =
+            withContext(encodeContext) {
+                val trimmed = TtsPcmPlanning.trimSilence(parsed)
+                PreparedClip(trimmed.pcm.isEmpty(), trimmed.durationMs, store.prepareClip(trimmed))
+            }
+        stats.add(sentence.length, prepared.durationMs, renderMs)
+        return prepared
     }
 
     /** A removed job's unfinished version is dropped now; a paused one keeps it to resume. */
@@ -607,6 +610,7 @@ private fun NarrationRecipe.characters(): Long = sentences.sumOf { it.length.toL
 /** Encoded clip bytes ready for disk, produced off the sequential write loop. */
 private class PreparedClip(
     val empty: Boolean,
+    val durationMs: Long,
     val bytes: ByteArray,
 )
 
