@@ -1,33 +1,18 @@
-# TTS Media3 Migration Evaluation
+# TTS and Media3
 
-## Recommendation
+## Decision
 
-Do not migrate the TTS foreground service from `MediaSessionCompat` to Media3 in the same change as
-the audio-focus and robustness fixes.
+- Keep `MediaSessionCompat` and play through one `AudioTrack`. Do not use Media3 or ExoPlayer.
+- Why: a chapter is one growing stream with its own pauses, which fits one `AudioTrack`. A playlist
+  of hundreds of sentence clips would also show each sentence as a track on system surfaces. The
+  current session already handles lock screen, notification, Bluetooth, headset buttons and restarts.
+- Revisit when Android Auto or Automotive is wanted. Migrate in a change of its own, never mixed
+  with other playback fixes.
 
-## Rationale
-
-- The existing `MediaSessionCompat` service already exposes lock-screen, notification, Bluetooth,
-  and headset controls correctly.
-- The highest-risk TTS gaps were behavioral correctness issues: audio focus, utterance errors,
-  watchdog recovery, state serialization, and i18n. Those changes are small and testable against the
-  current service.
-- A Media3 migration would replace the service/session/controller contract and should be validated as
-  its own user-visible playback migration, ideally with emulator QA across notification controls,
-  hardware media buttons, background playback, and process restart.
-
-## Update (November 2026)
-
-The audiobook playback work kept `MediaSessionCompat` and plays rendered audio through its own
-`AudioTrack` stream rather than ExoPlayer, for the reasons in `tts-audiobook-playback.md`. This
-evaluation's advice still stands: migrate as its own change, most likely when Android Auto is wanted.
-
-## Suggested Scope For A Future Migration
+## Scope of a future migration
 
 - Replace `MediaSessionCompat` and `androidx.media:media` with the Media3 session stack.
-- Preserve the current service actions long enough to keep existing notification/media-button intents
-  compatible during the transition.
-- Re-test TTS start, pause, resume, previous, next, stop, lock-screen controls, Bluetooth/media-button
-  events, and resumed saved sessions.
-- Revisit this if the reader UI moves to Compose or if the app adds Android Auto / Automotive media
-  surfaces, where Media3 integration would provide more leverage.
+- Keep the current service actions working during the switch, so existing notification and
+  media-button intents still reach the service.
+- On the emulator, re-test start, pause, resume, skips, stop, lock-screen controls, media-button
+  events, background playback, process-death restart and resuming a saved session.
