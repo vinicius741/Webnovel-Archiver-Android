@@ -64,11 +64,15 @@ the book's title.
   sprites) lose their source so their alt text shows.
 - EPUB: `<img>` and SVG-wrapped `<image>` sources are read from the book and inlined; a missing,
   remote or over-4 MB picture is dropped.
-- PDF: a page after the first with at most `PdfIllustrations.MAX_TEXT_LETTERS` letters and enough
-  ink (`MIN_INK_SHARE`, measured on a 200 px rendering) is an illustration. Its text stays, and a
-  marker line (`LocalTextChapters.imageMarker`) follows the paragraph running across it; the
-  marker becomes the page rendered as a JPEG when the chapter is read. Markers never count as text,
-  so chapter ids and titles do not change. Pictures on pages that are mostly text are not shown.
+- PDF: every page after the first is rendered small (300 px wide) and searched for pictures
+  (`PdfPictures`). The page's text lines are blanked out first: OCR line boxes on scanned pages
+  (saved beside the text as `<page>.boxes`), else the text layer's bounds, else none. Ink left over
+  forms blocks; a block that is big and solid enough, and holds a band of ink taller than a line of
+  text, is a picture, trimmed to that band so paragraphs beside it are cut off. The page's words stay
+  text for the reader and TTS; a marker line (`LocalTextChapters.imageMarker`, with the box) follows
+  the page's last paragraph and becomes just that part of the page, rendered as a JPEG, when the
+  chapter is read. On a newly recognized scan, lines read from inside a picture are left out. Markers
+  never count as text, so chapter IDs and titles do not change.
 
 ## Metadata
 

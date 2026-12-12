@@ -154,7 +154,7 @@ class LocalTextChaptersTest {
     fun aMarkerBecomesAFigureOrIsLeftOut() {
         val text = "Before.\n\n${LocalTextChapters.imageMarker(7)}\n\nAfter."
 
-        val shown = LocalTextChapters.toHtml(text) { page -> "data:image/jpeg;base64,P$page" }
+        val shown = LocalTextChapters.toHtml(text) { picture -> "data:image/jpeg;base64,P${picture.page}" }
         val missing = LocalTextChapters.toHtml(text)
 
         assertTrue(shown.contains("<figure class=\"wna-illustration\"><img src=\"data:image/jpeg;base64,P7\""))
@@ -210,8 +210,22 @@ class LocalTextChaptersTest {
         val text = "Title\n$marker\nChapter 1\nOne.\nTwo.\nChapter 2\nThree."
 
         val chapters = LocalTextChapters.split(text)
-        val html = LocalTextChapters.toHtml(chapters[0].body) { "data:image/jpeg;base64,P$it" }
+        val html = LocalTextChapters.toHtml(chapters[0].body) { "data:image/jpeg;base64,P${it.page}" }
 
         assertTrue(html.contains("<p>One.</p>\n<p>Two.</p>"))
+    }
+
+    @Test
+    fun aPictureMarkerCarriesItsCrop() {
+        val box = PageBox(0.1f, 0.25f, 0.9f, 0.6f)
+
+        val picture = requireNotNull(LocalTextChapters.markerPicture(LocalTextChapters.imageMarker(12, box)))
+        val whole = requireNotNull(LocalTextChapters.markerPicture(LocalTextChapters.imageMarker(3)))
+
+        assertEquals(12, picture.page)
+        assertEquals(0.25f, requireNotNull(picture.box).top, 0.0001f)
+        assertEquals(0.6f, requireNotNull(picture.box).bottom, 0.0001f)
+        assertEquals(PagePicture(3, null), whole)
+        assertEquals(12, LocalTextChapters.markerPage(LocalTextChapters.imageMarker(12, box)))
     }
 }

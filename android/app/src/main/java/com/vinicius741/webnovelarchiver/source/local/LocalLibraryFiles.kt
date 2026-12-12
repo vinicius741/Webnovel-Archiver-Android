@@ -69,27 +69,29 @@ interface PdfPages {
     fun firstPageImage(file: File): ByteArray?
 
     /**
-     * How much of each of [pages] is ink (see [PdfIllustrations.inkShare]), measured on a small
-     * rendering. Pages that cannot be rendered are left out. [onPage] runs before each candidate
-     * page so long scans can report progress or throw to cancel.
+     * Where each page's text-layer lines are, as page boxes: an empty list for a page without text.
+     * Empty when the positions cannot be read (before Android 15).
      */
-    fun inkShares(
+    fun textBoxes(file: File): List<List<PageBox>> = emptyList()
+
+    /**
+     * The pictures on each of [pages] (see [PdfPictures.find]), top to bottom; a page without any is
+     * left out. [textBoxes] gives a page's text lines to leave out of the search, or null when they
+     * are not known. [onPage] runs before each page so long books can report progress or throw to
+     * cancel.
+     */
+    fun pictures(
         file: File,
         pages: List<Int>,
+        textBoxes: (page: Int) -> List<PageBox>?,
         onPage: (done: Int) -> Unit = {},
-    ): Map<Int, Double>
+    ): Map<Int, List<PageBox>>
 
-    /** Renders [pages] as JPEGs sized for reading, leaving out any page that cannot be rendered. */
-    fun pageImages(
+    /** [pictures] as JPEGs sized for reading, leaving out any that cannot be rendered. */
+    fun pictureImages(
         file: File,
-        pages: List<Int>,
-    ): Map<Int, ByteArray>
-
-    /** Page [index] as a JPEG sized for reading, or null when it cannot be rendered. */
-    fun pageImage(
-        file: File,
-        index: Int,
-    ): ByteArray? = pageImages(file, listOf(index))[index]
+        pictures: List<PagePicture>,
+    ): Map<PagePicture, ByteArray>
 
     /** Opens [file] to recognize the text printed on its page images (OCR). */
     fun recognizer(file: File): PdfPageRecognizer
@@ -101,4 +103,7 @@ interface PdfPageRecognizer : java.io.Closeable {
 
     /** The lines of text found on page [index], in reading order. */
     fun recognize(index: Int): List<OcrLine>
+
+    /** The size in pixels of the image [recognize] reads for page [index], which its line boxes use. */
+    fun imageSize(index: Int): Pair<Int, Int>? = null
 }

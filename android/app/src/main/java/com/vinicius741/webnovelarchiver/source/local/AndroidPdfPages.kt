@@ -2,6 +2,7 @@ package com.vinicius741.webnovelarchiver.source.local
 
 import android.graphics.Bitmap
 import android.graphics.Color
+import android.graphics.Matrix
 import android.graphics.pdf.PdfRenderer
 import android.os.Build
 import android.os.ParcelFileDescriptor
@@ -35,9 +36,12 @@ internal object AndroidPdfPages : PdfPages {
     private const val PICTURE_MAX_HEIGHT_PX = 2400
     private const val PICTURE_JPEG_QUALITY = 82
 
-    /** Measuring ink needs only a thumbnail. */
-    private const val INK_WIDTH_PX = 200
-    private const val INK_MAX_HEIGHT_PX = 400
+    /** Pictures are found on a small rendering. */
+    private const val FIND_WIDTH_PX = 300
+    private const val FIND_MAX_HEIGHT_PX = 600
+
+    /** A picture smaller than this on the page is not enlarged further. */
+    private const val MAX_PICTURE_UPSCALE = 4f
     private const val LUMA_RED = 299
     private const val LUMA_GREEN = 587
     private const val LUMA_BLUE = 114
@@ -64,37 +68,54 @@ internal object AndroidPdfPages : PdfPages {
             }
         }
 
+    override fun textBoxes(file: File): List<List<PageBox>> {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.VANILLA_ICE_CREAM) return emptyList()
+        return withOpenPdf(file, emptyList()) { pdf -> pageTextBoxes(pdf) }
+    }
+
+    /** Text-layer line bounds are in points from the page's top-left corner. */
+    @RequiresApi(Build.VERSION_CODES.VANILLA_ICE_CREAM)
+    private fun pageTextBoxes(pdf: OpenPdf): List<List<PageBox>> =
+        (0 until pdf.renderer.pageCount).map { index ->
+            pdf.renderer.openPage(index).use { page ->
+                val width = page.width.coerceAtLeast(1).toFloat()
+                val height = page.height.coerceAtLeast(1).toFloat()
+                page.textContents.flatMap { content ->
+                    content.bounds.map { PageBox(it.left / width, it.top / height, it.right / width, it.bottom / height) }
+                }
+            }
+        }
+
     override fun firstPageImage(file: File): ByteArray? = pageJpeg(file, 0, COVER_WIDTH_PX, COVER_MAX_HEIGHT_PX, COVER_JPEG_QUALITY)
 
-    override fun pageImages(
+    override fun pictures(
         file: File,
         pages: List<Int>,
-    ): Map<Int, ByteArray> {
-        val unique = pages.distinct()
-        if (unique.isEmpty()) return emptyMap()
+        textBoxes: (page: Int) -> List<PageBox>?,
+        onPage: (done: Int) -> Unit,
+    ): Map<Int, List<PageBox>> {
+        if (pages.isEmpty()) return emptyMap()
         return withOpenPdf(file, emptyMap()) { pdf ->
-            val result = LinkedHashMap<Int, ByteArray>(unique.size)
-            unique.filter { it in 0 until pdf.renderer.pageCount }.forEach { index ->
-                renderJpegOrNull(pdf.renderer, index, PICTURE_WIDTH_PX, PICTURE_MAX_HEIGHT_PX, PICTURE_JPEG_QUALITY)?.let {
-                    result[index] = it
-                }
+            val result = LinkedHashMap<Int, List<PageBox>>()
+            var done = 0
+            pages.filter { it in 0 until pdf.renderer.pageCount }.forEach { index ->
+                onPage(++done)
+                pagePicturesOrNull(pdf.renderer, index, textBoxes(index))?.takeIf { it.isNotEmpty() }?.let { result[index] = it }
             }
             result
         }
     }
 
-    override fun inkShares(
+    override fun pictureImages(
         file: File,
-        pages: List<Int>,
-        onPage: (done: Int) -> Unit,
-    ): Map<Int, Double> {
-        if (pages.isEmpty()) return emptyMap()
+        pictures: List<PagePicture>,
+    ): Map<PagePicture, ByteArray> {
+        val unique = pictures.distinct()
+        if (unique.isEmpty()) return emptyMap()
         return withOpenPdf(file, emptyMap()) { pdf ->
-            val result = LinkedHashMap<Int, Double>(pages.size)
-            var done = 0
-            pages.filter { it in 0 until pdf.renderer.pageCount }.forEach { index ->
-                onPage(++done)
-                pageInkShareOrNull(pdf.renderer, index)?.let { result[index] = it }
+            val result = LinkedHashMap<PagePicture, ByteArray>(unique.size)
+            unique.filter { it.page in 0 until pdf.renderer.pageCount }.forEach { picture ->
+                pictureJpegOrNull(pdf.renderer, picture)?.let { result[picture] = it }
             }
             result
         }
@@ -127,17 +148,18 @@ internal object AndroidPdfPages : PdfPages {
         }
 
     @Suppress("TooGenericExceptionCaught")
-    private fun pageInkShareOrNull(
+    private fun pagePicturesOrNull(
         renderer: PdfRenderer,
         index: Int,
-    ): Double? =
+        textBoxes: List<PageBox>?,
+    ): List<PageBox>? =
         try {
-            val bitmap = render(renderer, index, INK_WIDTH_PX, INK_MAX_HEIGHT_PX)
+            val bitmap = render(renderer, index, FIND_WIDTH_PX, FIND_MAX_HEIGHT_PX)
             try {
                 val pixels = IntArray(bitmap.width * bitmap.height)
                 bitmap.getPixels(pixels, 0, bitmap.width, 0, 0, bitmap.width, bitmap.height)
                 for (i in pixels.indices) pixels[i] = luminance(pixels[i])
-                PdfIllustrations.inkShare(pixels)
+                PdfPictures.find(pixels, bitmap.width, bitmap.height, textBoxes)
             } finally {
                 bitmap.recycle()
             }
@@ -146,6 +168,50 @@ internal object AndroidPdfPages : PdfPages {
         } catch (_: Exception) {
             null
         }
+
+    /** The picture's part of its page, rendered straight into a bitmap of its own size. */
+    @Suppress("TooGenericExceptionCaught")
+    private fun pictureJpegOrNull(
+        renderer: PdfRenderer,
+        picture: PagePicture,
+    ): ByteArray? {
+        val box =
+            picture.box ?: return renderJpegOrNull(renderer, picture.page, PICTURE_WIDTH_PX, PICTURE_MAX_HEIGHT_PX, PICTURE_JPEG_QUALITY)
+        return try {
+            renderer.openPage(picture.page).use { page -> renderCropJpeg(page, box) }
+        } catch (error: CancellationException) {
+            throw error
+        } catch (_: Exception) {
+            null
+        }
+    }
+
+    private fun renderCropJpeg(
+        page: PdfRenderer.Page,
+        box: PageBox,
+    ): ByteArray? {
+        val cropWidth = (box.width * page.width).coerceAtLeast(1f)
+        val cropHeight = (box.height * page.height).coerceAtLeast(1f)
+        val scale = minOf(PICTURE_WIDTH_PX / cropWidth, PICTURE_MAX_HEIGHT_PX / cropHeight, MAX_PICTURE_UPSCALE)
+        val bitmap =
+            Bitmap.createBitmap(
+                (cropWidth * scale).toInt().coerceAtLeast(1),
+                (cropHeight * scale).toInt().coerceAtLeast(1),
+                Bitmap.Config.ARGB_8888,
+            )
+        try {
+            bitmap.eraseColor(Color.WHITE)
+            val transform =
+                Matrix().apply {
+                    setScale(scale, scale)
+                    postTranslate(-box.left * page.width * scale, -box.top * page.height * scale)
+                }
+            page.render(bitmap, null, transform, PdfRenderer.Page.RENDER_MODE_FOR_DISPLAY)
+            return encodeJpeg(bitmap, PICTURE_JPEG_QUALITY)
+        } finally {
+            bitmap.recycle()
+        }
+    }
 
     @Suppress("TooGenericExceptionCaught")
     private fun renderJpegOrNull(
@@ -285,19 +351,24 @@ internal object AndroidPdfPages : PdfPages {
             }
         }
 
+        override fun imageSize(index: Int): Pair<Int, Int> = pdf.renderer.openPage(index).use { page -> ocrSize(page.width, page.height) }
+
+        /** Page sizes are in points: about OCR_PIXELS whatever the page's size, keeping its shape. */
+        private fun ocrSize(
+            width: Int,
+            height: Int,
+        ): Pair<Int, Int> {
+            val pageWidth = width.coerceAtLeast(1)
+            val pageHeight = height.coerceAtLeast(1)
+            val scale =
+                minOf(sqrt(OCR_PIXELS / (pageWidth.toDouble() * pageHeight)), OCR_MAX_SIDE_PX.toDouble() / maxOf(pageWidth, pageHeight))
+            return (pageWidth * scale).toInt().coerceAtLeast(1) to (pageHeight * scale).toInt().coerceAtLeast(1)
+        }
+
         private fun render(index: Int): Bitmap =
             pdf.renderer.openPage(index).use { page ->
-                // Page sizes are in points: about OCR_PIXELS whatever the page's size, keeping its shape.
-                val pageWidth = page.width.coerceAtLeast(1)
-                val pageHeight = page.height.coerceAtLeast(1)
-                val scale =
-                    minOf(sqrt(OCR_PIXELS / (pageWidth.toDouble() * pageHeight)), OCR_MAX_SIDE_PX.toDouble() / maxOf(pageWidth, pageHeight))
-                val bitmap =
-                    Bitmap.createBitmap(
-                        (pageWidth * scale).toInt().coerceAtLeast(1),
-                        (pageHeight * scale).toInt().coerceAtLeast(1),
-                        Bitmap.Config.ARGB_8888,
-                    )
+                val (bitmapWidth, bitmapHeight) = ocrSize(page.width, page.height)
+                val bitmap = Bitmap.createBitmap(bitmapWidth, bitmapHeight, Bitmap.Config.ARGB_8888)
                 var rendered = false
                 try {
                     bitmap.eraseColor(Color.WHITE)

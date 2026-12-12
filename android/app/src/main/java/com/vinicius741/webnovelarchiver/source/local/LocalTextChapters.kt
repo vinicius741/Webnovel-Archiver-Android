@@ -5,6 +5,7 @@ import java.nio.ByteBuffer
 import java.nio.charset.CharacterCodingException
 import java.nio.charset.Charset
 import java.nio.charset.CodingErrorAction
+import kotlin.math.roundToInt
 
 /** One chapter cut out of a plain-text book. [title] is null for text before the first heading. */
 data class TextChapter(
@@ -34,7 +35,9 @@ object LocalTextChapters {
 
     private const val MARKER_EDGE = '\uFFFC'
     private const val MARKER_NAME = "wna-page-image:"
-    private val imageMarkerLine = Regex("$MARKER_EDGE${Regex.escape(MARKER_NAME)}(\\d{1,5})$MARKER_EDGE")
+    private const val BOX_SCALE = 10_000f
+    private val imageMarkerLine =
+        Regex("$MARKER_EDGE${Regex.escape(MARKER_NAME)}(\\d{1,5})(?:@(\\d{1,5}),(\\d{1,5}),(\\d{1,5}),(\\d{1,5}))?$MARKER_EDGE")
 
     private const val NUMBER_WORD =
         "(?:zero|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|thirteen|fourteen|fifteen|sixteen|" +
@@ -58,25 +61,46 @@ object LocalTextChapters {
     private val smallWords = setOf("a", "an", "and", "as", "at", "by", "for", "in", "of", "on", "or", "the", "to", "with")
 
     /**
-     * A line standing for a PDF page shown as a picture (an illustration). It survives reflow and
-     * splitting as a paragraph of its own; [toHtml] turns it into the page image. It never counts as
-     * text, so books keep their chapter ids and titles whether or not their pictures are found.
+     * A line standing for a picture on a PDF page: the part of page [page] inside [box], or the whole
+     * page when [box] is null. It survives reflow and splitting as a paragraph of its own; [toHtml]
+     * turns it into the picture. It never counts as text, so books keep their chapter ids and titles
+     * whether or not their pictures are found.
      */
-    fun imageMarker(page: Int): String = "$MARKER_EDGE${MARKER_NAME}$page$MARKER_EDGE"
+    fun imageMarker(
+        page: Int,
+        box: PageBox? = null,
+    ): String {
+        val crop =
+            box
+                ?.let {
+                    "@" +
+                        listOf(
+                            it.left,
+                            it.top,
+                            it.right,
+                            it.bottom,
+                        ).joinToString(",") { edge -> (edge.coerceIn(0f, 1f) * BOX_SCALE).roundToInt().toString() }
+                }.orEmpty()
+        return "$MARKER_EDGE${MARKER_NAME}$page$crop$MARKER_EDGE"
+    }
+
+    /** The picture an [imageMarker] line names, or null for any other line. */
+    fun markerPicture(line: String): PagePicture? {
+        val groups = imageMarkerLine.matchEntire(line.trim())?.groupValues ?: return null
+        val page = groups[1].toIntOrNull() ?: return null
+        val edges = groups.drop(2).mapNotNull { it.toIntOrNull()?.div(BOX_SCALE) }
+        val box = PageBox.of(edges)
+        return PagePicture(page, box)
+    }
 
     /** The page an [imageMarker] line names, or null for any other line. */
-    fun markerPage(line: String): Int? =
-        imageMarkerLine
-            .matchEntire(line.trim())
-            ?.groupValues
-            ?.get(1)
-            ?.toIntOrNull()
+    fun markerPage(line: String): Int? = markerPicture(line)?.page
 
     /** True when [text] holds at least one non-blank line other than picture markers. */
     fun hasText(text: String): Boolean = text.lineSequence().any { it.isNotBlank() && markerPage(it) == null }
 
-    /** Page indices of the [imageMarker] paragraphs inside [text], in order. */
-    fun markerPages(text: String): List<Int> = paragraphs(text).mapNotNull(::markerPage)
+    /** The pictures of the [imageMarker] paragraphs inside [text], in order. */
+    fun markerPictures(text: String): List<PagePicture> = paragraphs(text).mapNotNull(::markerPicture)
 
     /** Drops marker lines and any single duplicate blank separator line left behind by a removed marker. */
     private fun withoutMarkers(lines: List<String>): List<String> {
@@ -260,14 +284,14 @@ object LocalTextChapters {
     fun toHtml(
         text: String,
         markdown: Boolean = false,
-        image: (page: Int) -> String? = { null },
+        image: (PagePicture) -> String? = { null },
     ): String =
         paragraphs(text)
             .mapNotNull { paragraph ->
-                val page = markerPage(paragraph)
+                val picture = markerPicture(paragraph)
                 val heading = if (markdown) markdownHeading.matchEntire(paragraph) else null
-                if (page != null) {
-                    image(page)?.let(::figure)
+                if (picture != null) {
+                    image(picture)?.let(::figure)
                 } else if (heading != null) {
                     "<h3>${inline(heading.groupValues[1], markdown)}</h3>"
                 } else {

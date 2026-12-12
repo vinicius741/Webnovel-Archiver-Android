@@ -304,7 +304,11 @@ class LocalNovelReader(
             )
         }
 
-    /** A PDF's text layer, with scanned pages recognized instead (every page where the text layer cannot be read). */
+    /**
+     * A PDF's text layer, with scanned pages recognized instead (every page where the text layer
+     * cannot be read). Pictures on the pages after the first are cut out of the page and placed in
+     * the text; the page's words stay text.
+     */
     private fun pdfBook(
         name: String,
         progress: (String) -> Unit,
@@ -312,67 +316,135 @@ class LocalNovelReader(
     ): ParsedBook {
         val file = copy()
         val layer = if (pdf.supported) pdf.text(file) else null
-        val pages = if (layer != null && !PdfOcrPlanning.isScan(layer)) layer else recognizedPages(name, file, layer, progress)
+        val scanned = layer == null || PdfOcrPlanning.isScan(layer)
+        val recognized = if (scanned) recognizedPages(name, file, layer, progress) else null
+        val pages = recognized?.texts ?: layer.orEmpty()
         check(pages.any { it.isNotBlank() }) { "No text found in this PDF." }
-        val candidates = PdfIllustrations.candidates(pages)
-        val illustrations =
-            PdfIllustrations.pick(
-                pdf.inkShares(file, candidates) { done ->
-                    progress("Checking pictures in \"$name\": page $done of ${candidates.size}")
-                },
-            )
-        val text = PdfTextReflow.reflow(pages, illustrations)
+        val layerBoxes = if (layer != null) pdf.textBoxes(file) else emptyList()
+
+        // Without known line positions a page is searched whole; lines of text are told apart by their shape.
+        fun boxes(page: Int): List<PageBox>? = recognized?.boxes?.get(page) ?: layerBoxes.getOrNull(page)?.takeIf { it.isNotEmpty() }
+        val candidates = pages.indices.filter { it > 0 }
+        val pictures =
+            pdf.pictures(file, candidates, ::boxes) { done ->
+                progress("Finding pictures in \"$name\": page $done of ${candidates.size}")
+            }
+        val text = PdfTextReflow.reflow(pages, pictures)
         check(LocalTextChapters.hasText(text)) { "No text found in this PDF." }
         return textBook(
             text,
             markdown = false,
             cover = { pdf.firstPageImage(copy())?.let { CoverImage(it, "jpg") } },
-            pageImages = { pageList -> pdf.pageImages(copy(), pageList).mapValues { (_, bytes) -> dataUrl("image/jpeg", bytes) } },
+            pictureImages = { wanted -> pdf.pictureImages(copy(), wanted).mapValues { (_, bytes) -> dataUrl("image/jpeg", bytes) } },
         )
     }
 
-    /** Pages whose text was recognized before come from [ocr]; each newly recognized page is saved there at once. */
+    private class RecognizedPages(
+        val texts: List<String>,
+        /** Each recognized page's line boxes, for finding its pictures. */
+        val boxes: Map<Int, List<PageBox>>,
+    )
+
+    /**
+     * Pages whose text was recognized before come from [ocr]; each newly recognized page is saved there
+     * at once, without the lines read from inside its pictures. A page recognized before line boxes were
+     * saved is recognized again for them only when it may hold a picture; its saved text stays, so the
+     * book's chapters keep their ids.
+     */
     private fun recognizedPages(
         name: String,
         file: File,
         layer: List<String>?,
         progress: (String) -> Unit,
-    ): List<String> {
+    ): RecognizedPages {
         val saved = ocr.book(file)
-        return pdf.recognizer(file).use { recognizer ->
-            val pageCount = recognizer.pageCount
-            val recognize = PdfOcrPlanning.pagesToRecognize(layer, pageCount)
-            var done = 0
-            var fresh = 0
-            val started = System.nanoTime()
-            (0 until pageCount)
-                .map { index ->
-                    if (index !in recognize) return@map layer?.getOrNull(index).orEmpty()
-                    done++
-                    saved.page(index) ?: run {
-                        progress("Recognizing text in \"$name\": page $done of ${recognize.size}")
-                        fresh++
-                        OcrPageLayout.text(recognizer.recognize(index)).also { saved.save(index, it) }
-                    }
-                }.also {
-                    if (fresh > 0) Timber.i("Recognized %d PDF pages in %d ms", fresh, (System.nanoTime() - started) / NANOS_PER_MILLI)
+        val boxes = HashMap<Int, List<PageBox>>()
+        val texts =
+            pdf.recognizer(file).use { recognizer ->
+                val pageCount = recognizer.pageCount
+                val recognize = PdfOcrPlanning.pagesToRecognize(layer, pageCount)
+                var done = 0
+                var fresh = 0
+                val started = System.nanoTime()
+
+                // Line boxes are null when the recognizer cannot say where its lines are.
+                fun read(index: Int): Pair<List<OcrLine>, List<PageBox>?> {
+                    progress("Recognizing text in \"$name\": page $done of ${recognize.size}")
+                    fresh++
+                    val lines = recognizer.recognize(index)
+                    val size = recognizer.imageSize(index)
+                    val lineBoxes =
+                        size?.let {
+                            lines.map { line ->
+                                PageBox(
+                                    line.left.toFloat() / size.first,
+                                    line.top.toFloat() / size.second,
+                                    line.right.toFloat() / size.first,
+                                    line.bottom.toFloat() / size.second,
+                                )
+                            }
+                        }
+                    return lines to lineBoxes
                 }
-        }
+                (0 until pageCount)
+                    .map { index ->
+                        if (index !in recognize) return@map layer?.getOrNull(index).orEmpty()
+                        done++
+                        val text = saved.page(index)
+                        if (text != null) {
+                            saved.boxes(index)?.let { boxes[index] = it } ?: run {
+                                // An older recognition: find out whether the page may hold a picture before reading it again.
+                                val mayHold = index > 0 && pdf.pictures(file, listOf(index), { null })[index].orEmpty().isNotEmpty()
+                                val found = if (mayHold) read(index).second else emptyList()
+                                found?.let {
+                                    saved.saveBoxes(index, it)
+                                    boxes[index] = it
+                                }
+                            }
+                            return@map text
+                        }
+                        val (lines, lineBoxes) = read(index)
+                        val pictures =
+                            if (index > 0 &&
+                                lineBoxes != null
+                            ) {
+                                pdf.pictures(file, listOf(index), { lineBoxes })[index].orEmpty()
+                            } else {
+                                emptyList()
+                            }
+                        val kept =
+                            lines.filterIndexed { position, line ->
+                                pictures.isEmpty() ||
+                                    LocalTextChapters.headingTitle(line.text) != null ||
+                                    lineBoxes?.getOrNull(position)?.let { PdfPictures.insidePicture(it, pictures) } != true
+                            }
+                        OcrPageLayout.text(kept).also {
+                            lineBoxes?.let { found ->
+                                saved.saveBoxes(index, found)
+                                boxes[index] = found
+                            }
+                            saved.save(index, it)
+                        }
+                    }.also {
+                        if (fresh > 0) Timber.i("Recognized %d PDF pages in %d ms", fresh, (System.nanoTime() - started) / NANOS_PER_MILLI)
+                    }
+            }
+        return RecognizedPages(texts, boxes)
     }
 
     private fun textBook(
         text: String,
         markdown: Boolean,
         cover: () -> CoverImage? = { null },
-        pageImages: (List<Int>) -> Map<Int, String> = { emptyMap() },
+        pictureImages: (List<PagePicture>) -> Map<PagePicture, String> = { emptyMap() },
     ): ParsedBook =
         ParsedBook(
             chapters =
                 LocalTextChapters.split(text, markdown).map { chapter ->
                     BookChapter(chapter.title, chapter.key) {
-                        val pages = LocalTextChapters.markerPages(chapter.body)
-                        val images = if (pages.isEmpty()) emptyMap() else pageImages(pages)
-                        LocalTextChapters.toHtml(chapter.body, markdown) { page -> images[page] }
+                        val pictures = LocalTextChapters.markerPictures(chapter.body)
+                        val images = if (pictures.isEmpty()) emptyMap() else pictureImages(pictures)
+                        LocalTextChapters.toHtml(chapter.body, markdown) { picture -> images[picture] }
                     }
                 },
             metadata = null,
