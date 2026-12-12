@@ -92,6 +92,26 @@ class PdfPicturesTest {
     }
 
     @Test
+    fun aLineBetweenNearbyPicturesSurvivesRecognitionAndReflow() {
+        val pixels = page(intArrayOf(40, 40, 260, 197), intArrayOf(55, 200, 245, 206), intArrayOf(60, 209, 240, 370))
+        val line = box(55, 200, 245, 206)
+        for (positions in listOf(null, listOf(line))) {
+            val pictures = PdfPictures.find(pixels, width, height, positions)
+            assertEquals(2, pictures.size)
+            assertTrue(!PdfPictures.insidePicture(line, pictures))
+            val text = PdfTextReflow.reflow(listOf("Between them."), mapOf(0 to pictures)) { listOf(line) }
+            assertEquals(
+                listOf(
+                    LocalTextChapters.imageMarker(0, pictures.first()),
+                    "Between them.",
+                    LocalTextChapters.imageMarker(0, pictures.last()),
+                ),
+                text.split("\n\n"),
+            )
+        }
+    }
+
+    @Test
     fun aCaptionBlankedInsideAPictureDoesNotSplitIt() {
         val caption = intArrayOf(80, 200, 220, 206)
         val pixels = page(intArrayOf(40, 100, 260, 320))

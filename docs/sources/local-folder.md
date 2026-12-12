@@ -61,18 +61,21 @@ the book's title.
 - Chapters carry their pictures inside their HTML as `data:` URLs, so the reader, backups and EPUB
   export need no separate image files. The reader sanitizer allows base64 raster image `data:` URLs
   only on `<img src>` (blocking SVG and HTML payloads); tiny ones (site placeholders and smilie
-  sprites) lose their source so their alt text shows.
+  sprites) lose their source so their alt text shows. The reader passes short, chapter-local image
+  references to the WebView and serves the bytes from memory. It caches the last prepared chapter
+  (up to 24 million characters of source HTML) until the text or cleanup rules change, so returning
+  from Now Playing skips reading the file and preparing the text again.
 - EPUB: `<img>` and SVG-wrapped `<image>` sources are read from the book and inlined; a missing,
   remote or over-4 MB picture is dropped.
 - PDF: every page after the first is rendered small (300 px wide) and searched for pictures
   (`PdfPictures`). The page's text lines are blanked out first: OCR line boxes on scanned pages
   (saved beside the text as `<page>.boxes`), else the text layer's bounds, else none. Ink left over
   forms blocks; a block that is big and solid enough, and holds a band of ink taller than a line of
-  text, is a picture, trimmed to that band so paragraphs beside it are cut off. The page's words stay
-  text for the reader and TTS; a marker line (`LocalTextChapters.imageMarker`, with the box) follows
-  the page's last paragraph and becomes just that part of the page, rendered as a JPEG, when the
-  chapter is read. On a newly recognized scan, lines read from inside a picture are left out. Markers
-  never count as text, so chapter IDs and titles do not change.
+  text, is a picture. Blank rows in the original page separate stacked pictures. When line positions
+  match the text, the reader places the crops around the intervening words. Otherwise it keeps the
+  words and puts the pictures after the page's text. Each marker becomes a JPEG crop when the chapter
+  is downloaded. OCR skips words inside pictures. On reimport, the app checks older OCR results for
+  missing lines on pages with multiple pictures and recognizes those pages again if needed.
 
 ## Metadata
 

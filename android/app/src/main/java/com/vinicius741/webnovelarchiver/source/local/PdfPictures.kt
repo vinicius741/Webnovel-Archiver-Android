@@ -90,27 +90,25 @@ object PdfPictures {
         text: List<PageBox>?,
     ): List<PageBox> {
         if (width <= 0 || height <= 0 || luminance.size < width * height) return emptyList()
-        val ink = inkMask(luminance, width * height)
+        val original = inkMask(luminance, width * height)
+        val ink = if (text.isNullOrEmpty()) original else original.copyOf()
         text?.forEach { box -> blank(ink, width, height, box) }
         val cell = maxOf(MIN_CELL_PX, width / GRID_COLUMNS)
         val grid = Grid(ceil(width.toDouble() / cell).toInt(), ceil(height.toDouble() / cell).toInt())
         val inked = inkedCells(ink, width, height, cell, grid)
         return blocks(inked, grid)
-            .mapNotNull { block -> block.toPicture(cell, width, height)?.let { trimmed(it, ink, width, height) } }
+            .mapNotNull { it.toPicture(cell, width, height) }
+            .flatMap { trimmed(it, ink, original, width, height) }
             .sortedBy { it.top }
     }
 
-    /**
-     * The part of [box] between its first and last tall band of ink, cut to the ink's sides. Lines
-     * of text are short bands parted by blank rows, so a paragraph next to a picture is cut off and
-     * a block made only of text is no picture (null).
-     */
     private fun trimmed(
         box: PageBox,
         ink: BooleanArray,
+        original: BooleanArray,
         width: Int,
         height: Int,
-    ): PageBox? {
+    ): List<PageBox> {
         val left = (box.left * width).toInt()
         val right = ceil(box.right * width).toInt().coerceAtMost(width)
         val top = (box.top * height).toInt()
@@ -119,17 +117,37 @@ object PdfPictures {
         val inkedRow = BooleanArray(bottom - top) { offset -> (left until right).count { ink[(top + offset) * width + it] } >= minRowInk }
         val tallRun = (height * MIN_BAND_HEIGHT).toInt()
         val bands = bands(inkedRow).filter { it.last - it.first + 1 >= tallRun }
-        if (bands.isEmpty()) return null
-        val from = top + bands.first().first
-        val to = top + bands.last().last + 1
-        val inkedColumns = (left until right).filter { x -> (from until to).any { y -> ink[y * width + x] } }
+        val ranges = mutableListOf<IntRange>()
+        for (band in bands) {
+            val previous = ranges.lastOrNull()
+            if (previous != null &&
+                (previous.last + 1 until band.first).none { row ->
+                    (left until right).count { original[(top + row) * width + it] } < minRowInk
+                }
+            ) {
+                ranges[ranges.lastIndex] = previous.first..band.last
+            } else {
+                ranges += band
+            }
+        }
+        return ranges.mapNotNull { crop(ink, width, height, left until right, top + it.first..top + it.last) }
+    }
+
+    private fun crop(
+        ink: BooleanArray,
+        width: Int,
+        height: Int,
+        columns: IntRange,
+        rows: IntRange,
+    ): PageBox? {
+        val inkedColumns = columns.filter { column -> rows.any { row -> ink[row * width + column] } }
         if (inkedColumns.isEmpty()) return null
         val picture =
             PageBox(
                 left = inkedColumns.first().toFloat() / width,
-                top = from.toFloat() / height,
+                top = rows.first.toFloat() / height,
                 right = (inkedColumns.last() + 1).toFloat() / width,
-                bottom = to.toFloat() / height,
+                bottom = (rows.last + 1).toFloat() / height,
             )
         return picture.takeIf { it.width >= MIN_WIDTH && it.height >= MIN_HEIGHT }
     }
