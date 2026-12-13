@@ -74,4 +74,50 @@ class ChapterHtmlSanitizerTest {
         val cleaned = ChapterHtmlSanitizer.sanitize(html)
         assertFalse(cleaned.contains("javascript:"))
     }
+
+    @Test
+    fun keepsInlinePicturesButNotDataLinks() {
+        val picture = "data:image/jpeg;base64," + "A".repeat(2000)
+        val html =
+            "<img src=\"$picture\"/><a href=\"data:text/html;base64,AAAA\">x</a>" +
+                "<img src=\"data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP\" alt=\":)\"/>"
+        val cleaned = ChapterHtmlSanitizer.sanitize(html)
+        assertTrue(cleaned.contains("src=\"$picture\""))
+        assertFalse(cleaned.contains("data:text/html"))
+        assertFalse(cleaned.contains("R0lGOD"))
+        assertTrue(cleaned.contains("alt=\":)\""))
+    }
+
+    @Test
+    fun preservesIllustrationFigureWrapper() {
+        val picture = "data:image/jpeg;base64," + "A".repeat(2000)
+        val html = "<figure class=\"wna-illustration\"><img src=\"$picture\" alt=\"Illustration\"/></figure>"
+        val cleaned = ChapterHtmlSanitizer.sanitize(html)
+        assertTrue(cleaned.contains("<figure class=\"wna-illustration\">"))
+        assertTrue(cleaned.contains("src=\"$picture\""))
+    }
+
+    @Test
+    fun stripsSvgHtmlAndCaseVariantUnsafeDataImages() {
+        val svgBase64 = "data:image/svg+xml;base64," + "A".repeat(2000)
+        val svgRaw = "data:image/svg+xml,<svg onload=\"alert(1)\">${" ".repeat(2000)}</svg>"
+        val htmlData = "data:text/html;base64," + "A".repeat(2000)
+        val paddedTiny = "data:image/jpeg;base64," + " ".repeat(1500) + "AA=="
+        val html =
+            "<img src=\"$svgBase64\" alt=\"svg\"/>" +
+                "<img src=\"$svgRaw\" alt=\"rawsvg\"/>" +
+                "<img src=\"$htmlData\" alt=\"htmldata\"/>" +
+                "<img src=\"DATA:image/gif;base64,R0lGODlhAQABAIAAAAAAAP\" alt=\":D\"/>" +
+                "<img src=\"  data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP\" alt=\";)\"/>" +
+                "<img src=\"$paddedTiny\" alt=\"pad\"/>"
+
+        val cleaned = ChapterHtmlSanitizer.sanitize(html)
+
+        assertFalse(cleaned.contains("svg+xml"))
+        assertFalse(cleaned.contains("text/html"))
+        assertFalse(cleaned.contains("R0lGOD"))
+        assertFalse(cleaned.contains("AA=="))
+        assertTrue(cleaned.contains("alt=\":D\""))
+        assertTrue(cleaned.contains("alt=\";)\""))
+    }
 }

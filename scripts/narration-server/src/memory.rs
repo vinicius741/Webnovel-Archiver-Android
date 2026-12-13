@@ -122,6 +122,9 @@ pub fn effective_stop(p: &Policy, swap_full: bool) -> u64 {
 ///   with available under the reserve, or macOS "critical". Stop.
 /// - Emergency (Critical too): under the emergency line, or PSI `full` ≥ 40%. Kill the model now.
 ///
+/// Under a cgroup memory limit (see [Snapshot::limit_room]) the slots are also capped to what fits
+/// there: Low with one slot fewer once less than a slot's worth is left, and with one slot near the end.
+///
 /// Swap in use does not slow anything down by itself: it only grows until a reboot, and Linux's
 /// MemAvailable already says what is left. A level is left only once memory clears its line by
 /// [HYSTERESIS], and PSI once it falls to half its threshold.
@@ -131,11 +134,22 @@ pub fn decide(s: &Snapshot, p: &Policy, previous: &Budget, paid: usize, slot_cos
     if machine.slots == 0 {
         return machine;
     }
-    // Under a limit: no more slots than fit in what is left of it; nearly full, back to one.
-    if room < slot_cost / 4 {
+    let slot_cost = slot_cost.max(1);
+    let paid = paid.max(1);
+    // Under a limit: step down before hitting the ceiling so the server frees buffers or recycles
+    // cleanly instead of colliding with the kernel OOM killer.
+    if room < (slot_cost / 4).max(128 * MIB) {
         return Budget { level: machine.level.min(Level::Low), slots: 1, reason: "near the service's memory limit", ..machine };
     }
-    let fit = (paid as u64 + room / slot_cost.max(1)).clamp(1, p.max_slots as u64) as usize;
+    if room < slot_cost && paid > 1 {
+        return Budget {
+            level: machine.level.min(Level::Low),
+            slots: machine.slots.min(paid - 1),
+            reason: "near the service's memory limit",
+            ..machine
+        };
+    }
+    let fit = (paid as u64 + room / slot_cost).clamp(1, p.max_slots as u64) as usize;
     Budget { slots: machine.slots.min(fit), ..machine }
 }
 
@@ -465,6 +479,14 @@ pub fn release_free_heap() {
 /// same speed). The allocator reads `MallocLargeCache` only as the process starts, so the server
 /// starts itself again with it set.
 pub fn tune_allocator() {
+    // Cap oneDNN's process-wide primitive cache before OpenVINO loads: Kokoro's dynamic sentence
+    // lengths otherwise accumulate hundreds of MB of cached primitives that release_memory() never
+    // clears (64 entries keeps RSS flat with slightly better throughput on Z1 Extreme).
+    for key in ["ONEDNN_PRIMITIVE_CACHE_CAPACITY", "DNNL_PRIMITIVE_CACHE_CAPACITY"] {
+        if std::env::var_os(key).is_none() {
+            std::env::set_var(key, "64");
+        }
+    }
     #[cfg(all(target_os = "linux", target_env = "gnu"))]
     {
         extern "C" {
@@ -636,6 +658,13 @@ mod tests {
         s.limit_room = Some(DEFAULT_SLOT_COST + MIB);
         let b = decide(&s, &p, &normal(), 1, DEFAULT_SLOT_COST);
         assert_eq!((b.level, b.slots), (Level::Normal, 2));
+        // Below one slot of headroom: step down proactively before colliding with MemoryMax.
+        s.limit_room = Some(200 * MIB);
+        let b = decide(&s, &p, &normal(), 4, DEFAULT_SLOT_COST);
+        assert_eq!((b.level, b.slots), (Level::Low, 3));
+        s.limit_room = Some(100 * MIB);
+        let b = decide(&s, &p, &normal(), 4, DEFAULT_SLOT_COST);
+        assert_eq!((b.level, b.slots), (Level::Low, 1));
         s.limit_room = Some(10 * MIB);
         let b = decide(&s, &p, &normal(), 4, DEFAULT_SLOT_COST);
         assert_eq!((b.level, b.slots), (Level::Low, 1));

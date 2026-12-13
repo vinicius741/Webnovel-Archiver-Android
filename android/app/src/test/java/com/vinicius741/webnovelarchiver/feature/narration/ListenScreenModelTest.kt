@@ -354,6 +354,56 @@ class ListenScreenModelTest {
             )
         }
 
+    @Test
+    fun suggestionsWaitForTheListeningPlacesAndADismissalCanBeUndone() =
+        runTest(dispatcher) {
+            alpha.lastReadChapterId = "a1"
+            data.attached = mapOf("a" to listOf(pack("a", "a1", bytes = 50)))
+            data.places = mapOf("a" to ListenPlaceTime("a1", 1L))
+            val model = model()
+            assertEquals(
+                emptyList<ListenSuggestion>(),
+                model.state.value.content.suggestions,
+            )
+            observe(model)
+            val shown =
+                model.state.value.content.suggestions
+                    .single()
+
+            val before = model.dismiss(shown)
+            assertEquals(
+                emptyList<ListenSuggestion>(),
+                model.state.value.content.suggestions,
+            )
+            assertEquals("nothing is deleted", emptyList<String>(), data.calls)
+
+            model.restoreDismissals(before)
+            assertEquals(listOf(shown), model.state.value.content.suggestions)
+        }
+
+    @Test
+    fun theSuggestionsPanelStartsClosedAndOpensOnTheFirstFewWithoutARebuild() =
+        runTest(dispatcher) {
+            val model = model()
+            observe(model)
+            val built = model.state.value.content
+            assertEquals(SuggestionsUi(open = false, showAll = false), model.state.value.suggestions)
+
+            model.toggleSuggestions()
+            model.showAllSuggestions()
+            assertEquals(SuggestionsUi(open = true, showAll = true), model.state.value.suggestions)
+            assertSame(built, model.state.value.content)
+            assertTrue(
+                "a later visit opens the same way",
+                model()
+                    .state.value.suggestions.open,
+            )
+
+            model.toggleSuggestions()
+            model.toggleSuggestions()
+            assertEquals(SuggestionsUi(open = true, showAll = false), model.state.value.suggestions)
+        }
+
     private fun pack(
         storyId: String,
         chapterId: String,
@@ -421,7 +471,11 @@ private class FakeListenData(
         return used
     }
 
-    override suspend fun listenPlaces(): Map<String, ListenPlaceTime> = emptyMap()
+    override var suggestionsOpen = false
+    override var suggestionDismissals = SuggestionDismissals()
+    var places: Map<String, ListenPlaceTime> = emptyMap()
+
+    override suspend fun listenPlaces() = places
 
     override fun freeBytes() = 9_000L
 

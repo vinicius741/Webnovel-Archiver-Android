@@ -6,8 +6,11 @@ import org.jsoup.nodes.Document
 import org.jsoup.nodes.Element
 import org.jsoup.nodes.Node
 import org.jsoup.parser.Parser
+import org.jsoup.safety.Cleaner
 import org.jsoup.safety.Safelist
 import java.net.URLDecoder
+import java.util.Base64
+import java.util.Locale
 
 data class EpubMetadata(
     val title: String? = null,
@@ -63,7 +66,28 @@ object EpubParsing {
 
     private val htmlTypes = setOf("application/xhtml+xml", "text/html", "application/x-dtbook+xml")
     private val containerTags = setOf("body", "div", "section", "article", "main", "header", "footer", "aside", "blockquote")
-    private val safelist: Safelist = Safelist.relaxed().removeTags("img", "a")
+    private val safelist: Safelist =
+        Safelist
+            .relaxed()
+            .addTags("figure", "figcaption")
+            .removeTags("a")
+            .addProtocols("img", "src", "data")
+    private val allowedDataImageHeaders =
+        setOf(
+            "data:image/jpeg;base64",
+            "data:image/jpg;base64",
+            "data:image/png;base64",
+            "data:image/gif;base64",
+            "data:image/webp;base64",
+            "data:image/bmp;base64",
+            "data:image/avif;base64",
+        )
+
+    /** A larger picture is left out: one chapter file should stay a few megabytes at most. */
+    const val MAX_IMAGE_BYTES = 4 * 1024 * 1024
+
+    /** Total decoded picture bytes kept in one chapter, so an omnibus chapter never blows up memory. */
+    const val MAX_CHAPTER_IMAGE_BYTES = 24 * 1024 * 1024
 
     fun readPackage(read: (String) -> ByteArray?): EpubPackage {
         val container = read("META-INF/container.xml")?.let(::xml) ?: error("Not an EPUB: META-INF/container.xml is missing")
@@ -156,15 +180,142 @@ object EpubParsing {
         return EpubDocInfo(doc.body().text().length, heading ?: doc.title().trim().takeIf { it.isNotEmpty() })
     }
 
-    /** Reader HTML for a planned chapter. [read] returns a spine document's markup. */
+    /**
+     * Reader HTML for a planned chapter. [read] returns a spine document's markup and [image] a
+     * picture's bytes by zip path: pictures are kept inside the chapter as `data:` URLs.
+     */
     fun chapterHtml(
         plan: EpubChapterPlan,
+        image: (String) -> ByteArray? = { null },
         read: (String) -> String?,
-    ): String =
-        plan.segments
-            .joinToString("\n") { segment -> read(segment.path)?.let { segmentHtml(it, segment) }.orEmpty() }
-            .let { Jsoup.clean(it, safelist) }
-            .let(::dropEmptyParagraphs)
+    ): String {
+        val budget = ImageBudget(MAX_CHAPTER_IMAGE_BYTES)
+        val combined = Document.createShell("")
+        plan.segments.forEachIndexed { index, segment ->
+            val raw = read(segment.path) ?: return@forEachIndexed
+            val fragment = Jsoup.parseBodyFragment(segmentHtml(raw, segment))
+            inlineImagesInto(fragment.body(), segment.path.substringBeforeLast('/', ""), image, budget)
+            if (index > 0 && combined.body().childNodeSize() > 0) combined.body().appendText("\n")
+            fragment
+                .body()
+                .childNodes()
+                .toList()
+                .forEach { combined.body().appendChild(it) }
+        }
+        val cleaned = Cleaner(safelist).clean(combined)
+        dropEmptyParagraphs(cleaned.body())
+        return cleaned.body().html()
+    }
+
+    /**
+     * [html] with each picture's source replaced by its bytes. An SVG wrapping picture elements
+     * (the usual full-page illustration) becomes plain images; a picture that is missing, remote,
+     * SVG, or too large goes.
+     */
+    fun inlineImages(
+        html: String,
+        dir: String,
+        image: (String) -> ByteArray?,
+    ): String {
+        val body = Jsoup.parseBodyFragment(html).body()
+        if (body.selectFirst("img, svg") == null) return html
+        inlineImagesInto(body, dir, image, ImageBudget(MAX_CHAPTER_IMAGE_BYTES))
+        return body.html()
+    }
+
+    private fun inlineImagesInto(
+        body: Element,
+        dir: String,
+        image: (String) -> ByteArray?,
+        budget: ImageBudget,
+    ) {
+        if (body.selectFirst("img, svg") == null) return
+        body.select("svg").forEach { svg ->
+            if (svg.parent() == null || svg.parents().any { it.tagName().equals("svg", ignoreCase = true) }) return@forEach
+            val replacements =
+                svg.select("image, img").mapNotNull { picture ->
+                    val href =
+                        picture
+                            .attr("xlink:href")
+                            .trim()
+                            .ifEmpty { picture.attr("href").trim().ifEmpty { picture.attr("src").trim() } }
+                            .ifEmpty { null }
+                    href?.let {
+                        val alt = picture.attr("alt").trim()
+                        Element("img").attr("src", it).apply {
+                            if (alt.isNotEmpty()) attr("alt", alt)
+                        }
+                    }
+                }
+            replacements.forEach { svg.before(it) }
+            svg.remove()
+        }
+        body.select("img").forEach { img ->
+            val src = img.attr("src").trim { it <= ' ' }
+            val inlined = inlineImageSrc(src, dir, image, budget)
+            if (inlined == null) img.remove() else img.attr("src", inlined)
+        }
+    }
+
+    private fun inlineImageSrc(
+        src: String,
+        dir: String,
+        image: (String) -> ByteArray?,
+        budget: ImageBudget,
+    ): String? =
+        when {
+            src.startsWith("data:", ignoreCase = true) -> {
+                val decodedBytes = rasterDataUrlBytes(src)
+                if (decodedBytes != null && decodedBytes <= MAX_IMAGE_BYTES && budget.take(decodedBytes)) src else null
+            }
+            src.isEmpty() || src.startsWith("//") || src.contains("://") || src.startsWith("javascript:", ignoreCase = true) -> null
+            else -> {
+                val path = resolve(dir, src)
+                val mediaType = imageType(path) ?: return null
+                val bytes = image(path)?.takeIf { it.isNotEmpty() && it.size <= MAX_IMAGE_BYTES } ?: return null
+                if (!budget.take(bytes.size)) return null
+                dataUrl(mediaType, bytes)
+            }
+        }
+
+    /** Estimated decoded byte count of a base64 raster `data:` URL, or null if unsafe or malformed. */
+    private fun rasterDataUrlBytes(src: String): Int? {
+        val comma = src.indexOf(',')
+        if (comma <= 0 || comma == src.lastIndex) return null
+        if (src.substring(0, comma).lowercase(Locale.ROOT) !in allowedDataImageHeaders) return null
+        var payloadChars = 0
+        for (index in comma + 1 until src.length) {
+            val ch = src[index]
+            when {
+                ch in 'A'..'Z' || ch in 'a'..'z' || ch in '0'..'9' || ch == '+' || ch == '/' || ch == '=' -> payloadChars++
+                ch.isWhitespace() -> Unit
+                else -> return null
+            }
+        }
+        if (payloadChars == 0) return null
+        return ((payloadChars.toLong() * 3L) / 4L).coerceAtMost(Int.MAX_VALUE.toLong()).toInt()
+    }
+
+    private class ImageBudget(
+        private var remaining: Int,
+    ) {
+        fun take(bytes: Int): Boolean {
+            if (bytes > remaining) return false
+            remaining -= bytes
+            return true
+        }
+    }
+
+    private fun imageType(path: String): String? =
+        when (path.substringAfterLast('.', "").lowercase(Locale.ROOT)) {
+            "png" -> "image/png"
+            "gif" -> "image/gif"
+            "webp" -> "image/webp"
+            "bmp" -> "image/bmp"
+            "avif" -> "image/avif"
+            "svg", "svgz" -> null
+            else -> "image/jpeg"
+        }
 
     /** The markup of one segment: the body, cut at its anchors. */
     fun segmentHtml(
@@ -364,9 +515,13 @@ object EpubParsing {
 
     private fun xml(bytes: ByteArray): Document = Jsoup.parse(String(bytes, Charsets.UTF_8), "", Parser.xmlParser())
 
-    private fun dropEmptyParagraphs(html: String): String {
-        val body = Jsoup.parseBodyFragment(html).body()
-        body.select("p, div, span").filter { it.text().isBlank() && it.select("br, hr, table").isEmpty() }.forEach { it.remove() }
-        return body.html()
+    private fun dropEmptyParagraphs(body: Element) {
+        body.select("p, div, span").filter { it.text().isBlank() && it.select("br, hr, table, img").isEmpty() }.forEach { it.remove() }
     }
 }
+
+/** A picture's bytes as a `data:` URL, so a chapter carries its pictures inside its own HTML. */
+fun dataUrl(
+    mediaType: String,
+    bytes: ByteArray,
+): String = "data:$mediaType;base64," + Base64.getEncoder().encodeToString(bytes)

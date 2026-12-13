@@ -87,4 +87,61 @@ class ListenSuggestionPlanningTest {
         val result = ListenSuggestionPlanning.suggestions(listOf(story("j", 10, 9, 0..9, 1).copy(listenIndex = 4)), now)
         assertEquals(ListenSuggestion.Kind.HEARD, result.single().kind)
     }
+
+    @Test
+    fun theLargestComeFirst() {
+        val result =
+            ListenSuggestionPlanning.suggestions(listOf(story("a", 3, 2, 0..2, 1), story("b", 40, 10, 0..30, 20)), now)
+        assertEquals(listOf("B", "A"), result.map { it.titles.single() })
+    }
+
+    @Test
+    fun aDismissedStoryStaysHiddenUntilItsPlaceMoves() {
+        val idle = story("k", 40, 10, 0..30, 20)
+        val shown = ListenSuggestionPlanning.suggestions(listOf(idle), now).single()
+        val dismissed = ListenSuggestionPlanning.dismiss(SuggestionDismissals(), shown, setOf("k"), now)
+
+        fun after(
+            story: StoryAudioFacts,
+            days: Int,
+        ) = ListenSuggestionPlanning.suggestions(listOf(story), now + days * day, dismissed)
+
+        assertEquals("more idle days do not bring it back", emptyList<ListenSuggestion>(), after(idle, 60))
+        assertEquals(
+            "new chapters do not either",
+            emptyList<ListenSuggestion>(),
+            after(idle.copy(chapterIds = List(50) { "k$it" }), 1),
+        )
+        assertEquals(ListenSuggestion.Kind.ON_BREAK, after(idle.copy(bookmarkIndex = 12), 1).single().kind)
+        assertEquals(ListenSuggestion.Kind.ON_BREAK, after(idle.copy(lastListenedAt = now), 20).single().kind)
+    }
+
+    @Test
+    fun dismissingHeardAudioHidesItForTwoWeeksAndNothingElse() {
+        val stories = listOf(story("c", 20, 5, 3..8, 0), story("a", 5, 4, 0..4, 1))
+        val heard = ListenSuggestionPlanning.suggestions(stories, now).single { it.kind == ListenSuggestion.Kind.HEARD }
+        val dismissed = ListenSuggestionPlanning.dismiss(SuggestionDismissals(), heard, setOf("a", "c"), now)
+
+        assertEquals(
+            listOf(ListenSuggestion.Kind.FINISHED),
+            ListenSuggestionPlanning.suggestions(stories, now + 13 * day, dismissed).map { it.kind }.filter {
+                it != ListenSuggestion.Kind.ON_BREAK
+            },
+        )
+        val fresh = listOf(story("c", 20, 5, 3..8, 0).copy(lastListenedAt = now + 14 * day))
+        assertEquals(ListenSuggestion.Kind.HEARD, ListenSuggestionPlanning.suggestions(fresh, now + 14 * day, dismissed).single().kind)
+    }
+
+    @Test
+    fun dismissingForgetsStoriesWithoutAudio() {
+        val shown = ListenSuggestionPlanning.suggestions(listOf(story("a", 5, 4, 0..4, 1)), now).single()
+        val before = SuggestionDismissals(stories = mapOf("gone" to "x", "kept" to "y"))
+        assertEquals(setOf("kept", "a"), ListenSuggestionPlanning.dismiss(before, shown, setOf("kept", "a"), now).stories.keys)
+    }
+
+    @Test
+    fun longTitleListsAreCut() {
+        assertEquals("A, B, C", ListenSuggestionPlanning.titles(listOf("A", "B", "C")))
+        assertEquals("A, B and 5 more", ListenSuggestionPlanning.titles(listOf("A", "B", "C", "D", "E", "F", "G")))
+    }
 }

@@ -100,6 +100,7 @@ object EpubContent {
 body { color: #1f2933; font-family: sans-serif; margin: 1em; }
 h1, h2 { border-bottom: 1px solid #ccc; padding-bottom: 0.5em; text-align: center; }
 p { line-height: 1.6; margin-bottom: 1em; }
+img { height: auto; max-width: 100%; }
 ul { list-style-type: none; padding: 0; }
 li { margin-bottom: 0.5em; }
 a { color: #000; text-decoration: none; }

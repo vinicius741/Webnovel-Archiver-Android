@@ -18,8 +18,17 @@ object PdfTextReflow {
         Regex("^(?:page\\s*)?[-–—(\\[]?\\s*\\d{1,4}\\s*[-–—)\\]]?(?:\\s*(?:of|/)\\s*\\d{1,4})?$", RegexOption.IGNORE_CASE)
     private val sentenceEnd = Regex("[.!?…:\"'”’)\\]*—]$")
 
-    /** One string of paragraphs separated by blank lines. */
-    fun reflow(pages: List<String>): String {
+    /**
+     * One string of paragraphs separated by blank lines. Each picture in [pictures] (boxes by page,
+     * top to bottom) adds an [LocalTextChapters.imageMarker] once the paragraph running across its
+     * page ends. The page's text stays, so the book's chapters and their ids are the same with or
+     * without pictures.
+     */
+    fun reflow(
+        pages: List<String>,
+        pictures: Map<Int, List<PageBox>> = emptyMap(),
+        lineBoxes: (Int) -> List<PageBox>? = { null },
+    ): String {
         val pageLines =
             pages.map { page ->
                 page
@@ -29,18 +38,37 @@ object PdfTextReflow {
                     .map { it.replace(' ', ' ').trim() }
             }
         val running = runningLines(pageLines)
-        val lines = pageLines.flatMap { page -> withoutFurniture(page, running) }
-        val typical = typicalLength(lines)
+        val lines =
+            pageLines.flatMapIndexed { index, page ->
+                val boxes = pictures[index].orEmpty()
+                val lines = withoutFurniture(page, running)
+                when {
+                    boxes.isEmpty() -> lines
+                    boxes.size > 1 -> interleave(index, page, lines, boxes, lineBoxes(index).orEmpty())
+                    // A picture page's blank lines would cut the paragraph running across it in two.
+                    pages[index].count(Char::isLetterOrDigit) <= PdfPictures.MAX_LETTERS_WITHOUT_BOXES ->
+                        lines.filter { it.isNotEmpty() } + boxes.map { LocalTextChapters.imageMarker(index, it) }
+                    else -> lines + boxes.map { LocalTextChapters.imageMarker(index, it) }
+                }
+            }
+        val typical = typicalLength(lines.filter { LocalTextChapters.markerPage(it) == null })
         val paragraphs = mutableListOf<String>()
         val current = StringBuilder()
+        val pictures = mutableListOf<String>()
 
         fun endParagraph() {
             if (current.isNotBlank()) paragraphs += current.toString().trim()
             current.clear()
+            paragraphs += pictures
+            pictures.clear()
         }
         lines.forEach { line ->
             when {
                 line.isEmpty() -> endParagraph()
+                LocalTextChapters.markerPage(line) != null -> {
+                    pictures += line
+                    if (current.isBlank()) endParagraph()
+                }
                 LocalTextChapters.headingTitle(line) != null -> {
                     endParagraph()
                     paragraphs += line
@@ -53,6 +81,36 @@ object PdfTextReflow {
         }
         endParagraph()
         return paragraphs.joinToString("\n\n")
+    }
+
+    private fun interleave(
+        index: Int,
+        page: List<String>,
+        lines: List<String>,
+        pictures: List<PageBox>,
+        positions: List<PageBox>,
+    ): List<String> {
+        val count = page.count { it.isNotEmpty() }
+        val outside = positions.filterNot { PdfPictures.insidePicture(it, pictures) }
+        val ordered = (if (positions.size == count) positions else outside).sortedBy { it.top }
+        if (ordered.size != count || count == 0) return lines + pictures.map { LocalTextChapters.imageMarker(index, it) }
+        val first = page.filter { it.isNotEmpty() }.indexOf(lines.firstOrNull { it.isNotEmpty() })
+        var position = first.coerceAtLeast(0)
+        val pending = ArrayDeque(pictures.sortedBy { it.top })
+        return buildList {
+            for (line in lines) {
+                if (line.isNotEmpty()) {
+                    val bounds = ordered[position++]
+                    while (pending.isNotEmpty() && pending.first().bottom <= bounds.top) {
+                        add("")
+                        add(LocalTextChapters.imageMarker(index, pending.removeFirst()))
+                    }
+                }
+                add(line)
+            }
+            add("")
+            pending.forEach { add(LocalTextChapters.imageMarker(index, it)) }
+        }
     }
 
     private fun appendLine(

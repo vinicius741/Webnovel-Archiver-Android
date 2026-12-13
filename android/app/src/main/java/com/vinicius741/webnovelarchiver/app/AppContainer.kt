@@ -28,6 +28,7 @@ import com.vinicius741.webnovelarchiver.domain.metrics.PatreonCreatorPlanning
 import com.vinicius741.webnovelarchiver.download.DownloadRequestPacer
 import com.vinicius741.webnovelarchiver.epub.EpubEngine
 import com.vinicius741.webnovelarchiver.feature.ai.AiAttention
+import com.vinicius741.webnovelarchiver.feature.reader.ReaderDocumentPreparer
 import com.vinicius741.webnovelarchiver.narration.NarrationCoordinator
 import com.vinicius741.webnovelarchiver.narration.NarrationForegroundService
 import com.vinicius741.webnovelarchiver.operations.AppListenStartData
@@ -137,6 +138,7 @@ class AppContainer internal constructor(
             }
         }
     val repository: AppRepository = AppRepository(storage)
+    internal val readerDocuments = ReaderDocumentPreparer(repository)
     internal val downloadPacer = DownloadRequestPacer(nowMillis = time::nowMillis, sleep = time::sleep)
     val syncEngine: StorySyncEngine = StorySyncEngine(repository, network)
     val epubEngine: EpubEngine = EpubEngine(repository, network)

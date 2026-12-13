@@ -52,10 +52,12 @@ coverage/
 # Clones without it skip those tests (see ChapterBlockParsingTest / ChapterCadenceReportTest).
 /android/app/src/test/resources/fixtures/chapterpolish/foxkin_ch1.html
 
-# ZCode session scratch (e.g. plan-sess_*.md); commands/skills under .zcode/ are tracked
+# ZCode session scratch (e.g. plan-sess_*.md)
 .zcode/plans/
 
 # Local-only agent/tool state and one-off scratch
 /.claude/*
 !/.claude/skills
+!/.claude/settings.json
+!/.claude/hooks/
 /tmp/

@@ -17,6 +17,7 @@ internal class RepositoryListenData(
     private val narration: NarrationCoordinator,
     private val player: RepositoryPlayerData,
     private val repository: AppRepository,
+    private val suggestions: ListenSuggestionPreferences,
 ) : ListenData,
     PlayerData by player {
     override val queue: StateFlow<NarrationQueueDocument> get() = narration.queueState
@@ -24,6 +25,9 @@ internal class RepositoryListenData(
     override val generationRunning: StateFlow<Boolean> get() = narration.generationRunning
     override val packsRevision: StateFlow<Long> get() = narration.packsRevision
     override val compression: StateFlow<NarrationCompressionStatus> get() = narration.compression
+
+    override var suggestionsOpen: Boolean by suggestions::open
+    override var suggestionDismissals: SuggestionDismissals by suggestions::dismissals
 
     override fun chapterTitle(
         storyId: String,

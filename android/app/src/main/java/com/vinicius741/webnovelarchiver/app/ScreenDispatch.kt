@@ -29,7 +29,8 @@ import com.vinicius741.webnovelarchiver.navigation.ScreenHost
 /**
  * Maps an [AppRoute] to its `showXxx()` renderer. Pure delegation — reads no host state — so it
  * lives apart from [MainActivity]'s lifecycle wiring. [MainActivity.renderRoute] is a one-line
- * delegate to this extension.
+ * delegate to this extension. The `when` is exhaustive (no `else`), so a new route does not
+ * compile until it has a renderer.
  */
 internal fun ScreenHost.renderRouteDispatch(route: AppRoute) {
     when (route) {
@@ -51,7 +52,9 @@ internal fun ScreenHost.renderRouteDispatch(route: AppRoute) {
         AppRoute.AppUpdate -> showAppUpdate()
         is AppRoute.PatreonAccount -> showPatreonAccount(route.storyId)
         AppRoute.Working -> showLibrary()
-        else -> renderStoryRouteDispatch(route)
+        is AppRoute.Details, is AppRoute.ChapterSelection, is AppRoute.Trends, is AppRoute.AiControls,
+        is AppRoute.AuthorNovels, is AppRoute.Reader,
+        -> renderStoryRouteDispatch(route)
     }
 }
 

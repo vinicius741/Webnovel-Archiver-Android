@@ -135,10 +135,11 @@ internal class NarrationServerClient(
     private class Connection(
         val socket: Socket,
     ) {
-        val input = BufferedInputStream(socket.getInputStream())
+        val input = BufferedInputStream(socket.getInputStream(), READ_BUFFER_BYTES)
         var idleSince = 0L
     }
 
+    private val gson = Gson()
     private val idle = ArrayDeque<Connection>()
     private var closed = false
 
@@ -151,7 +152,7 @@ internal class NarrationServerClient(
     suspend fun info(model: String? = null): NarrationServerInfo {
         val response = request("GET", if (model == null) "/v1/info" else "/v1/info?model=$model", null)
         if (response.status != HTTP_OK) throw problem(response)
-        return runCatching { Gson().fromJson(response.body.toString(Charsets.UTF_8), NarrationServerInfo::class.java) }
+        return runCatching { gson.fromJson(response.body.toString(Charsets.UTF_8), NarrationServerInfo::class.java) }
             .getOrNull() ?: throw NarrationServerProblem("$name did not answer like a narration server")
     }
 
@@ -188,7 +189,7 @@ internal class NarrationServerClient(
     ): TtsPcmClip? {
         val fields = mutableMapOf<String, Any>("text" to text, "model" to voice.model.dirName)
         if (voice.model.runtime == BuiltInRuntime.PHONON) fields["voice"] = voice.code else fields["speakerId"] = voice.speakerId
-        val body = Gson().toJson(fields).toByteArray(Charsets.UTF_8)
+        val body = gson.toJson(fields).toByteArray(Charsets.UTF_8)
         val response = request("POST", "/v1/synthesize", body)
         return when {
             response.status == HTTP_OK -> TtsPcmPlanning.parseWav(response.body)
@@ -452,6 +453,7 @@ internal class NarrationServerClient(
         private const val MS_PER_SECOND = 1_000L
         private const val MAX_RESPONSE_BYTES = 64 * 1024 * 1024
         private const val MAX_HEADER_LINE_BYTES = 8 * 1024
+        private const val READ_BUFFER_BYTES = 64 * 1024
         private const val CHUNK_BYTES = 16 * 1024
         private const val HTTP_OK = 200
         private const val HTTP_BAD_REQUEST = 400

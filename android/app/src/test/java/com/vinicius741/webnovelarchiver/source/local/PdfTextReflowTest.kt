@@ -47,4 +47,56 @@ class PdfTextReflowTest {
 
         assertEquals(4, Regex("\\b1945\\b").findAll(PdfTextReflow.reflow(pages)).count())
     }
+
+    @Test
+    fun anIllustrationWaitsForTheParagraphRunningAcrossIt() {
+        val pages =
+            listOf(
+                "A sentence that runs past the end of this page and into",
+                "",
+                "the next one, where it ends.",
+            )
+
+        val paragraphs = PdfTextReflow.reflow(pages, pictures = mapOf(1 to listOf(BOX))).split("\n\n")
+
+        assertEquals(
+            listOf(
+                "A sentence that runs past the end of this page and into the next one, where it ends.",
+                LocalTextChapters.imageMarker(1, BOX),
+            ),
+            paragraphs,
+        )
+    }
+
+    @Test
+    fun anIllustrationAfterAHeadingStaysInItsChapter() {
+        val pages = listOf("Chapter 1\nText.", "Chapter 2", "Body text.")
+
+        val paragraphs = PdfTextReflow.reflow(pages, pictures = mapOf(1 to listOf(BOX))).split("\n\n")
+
+        assertEquals(listOf("Chapter 1", "Text.", "Chapter 2", LocalTextChapters.imageMarker(1, BOX), "Body text."), paragraphs)
+    }
+
+    @Test
+    fun withoutIllustrationsTheTextIsUnchanged() {
+        val pages = listOf("Chapter 1\nOne line.", "Another line.")
+
+        assertEquals(PdfTextReflow.reflow(pages), PdfTextReflow.reflow(pages, emptyMap()))
+    }
+
+    @Test
+    fun aMixedPageKeepsItsParagraphsAndAddsEachPictureAfterThem() {
+        val second = PageBox(0.2f, 0.6f, 0.8f, 0.9f)
+        val pages =
+            listOf("Chapter 1\n" + "A long line of the page's own words that fills the width of it. ".repeat(6) + "\n\nNext paragraph.")
+
+        val paragraphs = PdfTextReflow.reflow(pages, pictures = mapOf(0 to listOf(BOX, second))).split("\n\n")
+
+        assertEquals("Next paragraph.", paragraphs[paragraphs.size - 3])
+        assertEquals(listOf(LocalTextChapters.imageMarker(0, BOX), LocalTextChapters.imageMarker(0, second)), paragraphs.takeLast(2))
+    }
+
+    private companion object {
+        val BOX = PageBox(0.1f, 0.1f, 0.9f, 0.5f)
+    }
 }

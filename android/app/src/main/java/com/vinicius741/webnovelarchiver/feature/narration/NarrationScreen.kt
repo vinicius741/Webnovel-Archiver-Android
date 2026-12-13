@@ -32,6 +32,7 @@ import com.vinicius741.webnovelarchiver.ui.makeEmptyState
 import com.vinicius741.webnovelarchiver.ui.makeText
 import com.vinicius741.webnovelarchiver.ui.screen
 import com.vinicius741.webnovelarchiver.ui.showStyledOptionsDialog
+import com.vinicius741.webnovelarchiver.ui.showUndoBar
 import com.vinicius741.webnovelarchiver.ui.tintedIcon
 import com.vinicius741.webnovelarchiver.ui.toast
 import com.vinicius741.webnovelarchiver.ui.verticalFill
@@ -50,7 +51,12 @@ private const val SIDE_BY_SIDE_MIN_DP = 720
 private fun ScreenHost.listenModel(): ListenScreenModel =
     screenModels.get(AppRoute.Narration.stableKey) {
         ListenScreenModel(
-            RepositoryListenData(narration, RepositoryPlayerData(repository, narration, ttsEngine), repository),
+            RepositoryListenData(
+                narration,
+                RepositoryPlayerData(repository, narration, ttsEngine),
+                repository,
+                ListenSuggestionPreferences(app),
+            ),
             ServicePlaybackControls(this),
         )
     }
@@ -98,6 +104,7 @@ private class ListenRenderer(
     private val nowCard =
         ListenNowCard(host, onPlayPause = model::playPause, onResume = model::resume, onOpenPlayer = { host.showPlayer() })
     private val compression = CompressionStatusView(app)
+    private val suggestions = SuggestionsPanel(host, model, content.suggestions, onDismiss = ::dismissSuggestion)
 
     fun render() {
         val scroller =
@@ -125,7 +132,7 @@ private class ListenRenderer(
                 )
             }
             val queueBox = section { queueSection() }
-            val generatedBox = section { generatedSection(host, model, content, compression) }
+            val generatedBox = section { generatedSection(host, model, content, compression, suggestions) }
             if (twoPane) {
                 column.addView(sideBySide(queueBox, generatedBox))
             } else {
@@ -178,6 +185,13 @@ private class ListenRenderer(
         runningRow.bind(state.progress)
         nowCard.bind(state.now)
         compression.bind(state.compression.status, state.compression.totalBytes)
+        suggestions.bind(state.suggestions)
+    }
+
+    private fun dismissSuggestion(suggestion: ListenSuggestion) {
+        val before = model.dismiss(suggestion)
+        // The model is looked up again: the bar can outlive this visit to the screen.
+        app.showUndoBar("Suggestion hidden. The audio stays.", DISMISS_UNDO_MS) { host.listenModel().restoreDismissals(before) }
     }
 
     private fun LinearLayout.queueSection() {
@@ -312,6 +326,7 @@ private fun LinearLayout.sideBySide(
     }
 
 private const val QUEUE_WEIGHT = 1.15f
+private const val DISMISS_UNDO_MS = 6_000L
 private const val BATTERY_ICON_DP = 24
 
 /** The queue row of the chapter being generated, patched on every sentence. */

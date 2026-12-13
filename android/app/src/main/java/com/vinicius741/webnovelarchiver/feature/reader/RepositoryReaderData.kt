@@ -21,6 +21,7 @@ internal class RepositoryReaderData(
     private val narration: NarrationCoordinator,
     private val tts: TtsEngine,
     private val palette: ReaderDocumentPalette,
+    private val documents: ReaderDocumentPreparer,
 ) : ReaderData {
     override val playback: StateFlow<TtsPlaybackUpdate> get() = tts.playbackState
 
@@ -31,7 +32,7 @@ internal class RepositoryReaderData(
         chapterId: String,
     ): ReaderPreparation {
         val startedNanos = if (BuildConfig.DEBUG) System.nanoTime() else 0L
-        val preparation = ReaderDocumentPreparer(repository).prepare(storyId, chapterId, palette)
+        val preparation = documents.prepare(storyId, chapterId, palette)
         if (BuildConfig.DEBUG) {
             val outcome =
                 when (preparation) {

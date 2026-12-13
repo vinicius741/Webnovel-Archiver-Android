@@ -118,7 +118,7 @@ class NarrationServerClientTest {
             assertEquals(4, info.workers)
             assertEquals("kokoro-en-v0_19", info.model)
             assertNull(NarrationServerPlanning.incompatibility(info, "Mac"))
-            assertEquals(5, NarrationServerPlanning.inFlight(info))
+            assertEquals(6, NarrationServerPlanning.inFlight(info))
             assertTrue(requests.single().contains("Authorization: Bearer abcd-efgh-jkmn"))
             assertTrue(requests.single().startsWith("GET /v1/info HTTP/1.1"))
         }

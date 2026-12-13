@@ -21,10 +21,13 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.selects.select
+import kotlinx.coroutines.withContext
 import timber.log.Timber
 import java.io.File
 import java.io.IOException
 import java.util.concurrent.atomic.AtomicInteger
+import kotlin.coroutines.CoroutineContext
+import kotlin.coroutines.EmptyCoroutineContext
 
 /** What a sentence wait returns when the job was interrupted meanwhile. */
 private object Interrupt
@@ -75,6 +78,8 @@ internal class NarrationGenerator(
     private val now: () -> Long = System::currentTimeMillis,
     private val onPublished: suspend (NarrationPack) -> Unit = {},
     private val generationAllowed: StateFlow<Boolean> = MutableStateFlow(true),
+    /** Where silence trimming and AAC encoding run, off the sequential write/dispatch loop. */
+    private val encodeContext: CoroutineContext = EmptyCoroutineContext,
 ) {
     private val _progress = MutableStateFlow<NarrationProgress?>(null)
 
@@ -259,8 +264,8 @@ internal class NarrationGenerator(
                 listOfNotNull(recipe.title?.let { store.titleFile(versionDir) to it }) +
                     recipe.sentences.mapIndexed { index, sentence -> store.clipFile(versionDir, index) to sentence }
             val ahead =
-                ClipsAhead(this, voice, items.size, { !items[it].first.isFile && reuse[items[it].second] == null }) { index ->
-                    synthesize(voice, items[index].second, versionDir, index, stats)
+                ClipsAhead(this, voice, items.size, { !items[it].first.isFile && reuse[items[it].second] == null }) { index, onAnswered ->
+                    synthesize(voice, items[index].second, versionDir, index, stats, onAnswered)
                 }
 
             fun stop(outcome: JobOutcome): JobOutcome {
@@ -308,12 +313,12 @@ internal class NarrationGenerator(
                 }
                 val generated = ahead.await(started ?: ahead.start(done), done, interrupted)
                 if (generated === Interrupt) return@coroutineScope stop(JobOutcome.Interrupted)
-                val clip =
-                    generated as TtsPcmClip?
+                val prepared =
+                    generated as PreparedClip?
                         ?: return@coroutineScope stop(JobOutcome.Failed("Could not generate: \"${sentence.take(FAILED_TEXT_CHARS)}\""))
-                consecutiveEmpty = if (clip.pcm.isEmpty()) consecutiveEmpty + 1 else 0
+                consecutiveEmpty = if (prepared.empty) consecutiveEmpty + 1 else 0
                 if (consecutiveEmpty >= MAX_CONSECUTIVE_EMPTY) return@coroutineScope stop(JobOutcome.Failed("The voice produced no audio"))
-                store.writeClip(target, clip)
+                store.writePreparedClip(target, prepared.bytes)
             }
             waitingWatcher.cancel()
             interrupted.cancel()
@@ -387,18 +392,28 @@ internal class NarrationGenerator(
         versionDir: File,
         index: Int,
         stats: GenerationStats,
-    ): TtsPcmClip? {
+        onAnswered: () -> Unit,
+    ): PreparedClip? {
         val temporary = File(versionDir, "render-$index.wav.tmp")
         val startedAt = now()
-        try {
-            // One retry: a single hiccup must not fail a whole chapter.
-            val parsed = voice.synthesize(sentence, temporary) ?: voice.synthesize(sentence, temporary) ?: return null
-            val trimmed = TtsPcmPlanning.trimSilence(parsed)
-            stats.add(sentence.length, trimmed.durationMs, now() - startedAt)
-            return trimmed
-        } finally {
-            temporary.delete()
-        }
+        val parsed =
+            try {
+                // One retry: a single hiccup must not fail a whole chapter.
+                voice.synthesize(sentence, temporary) ?: voice.synthesize(sentence, temporary)
+            } finally {
+                temporary.delete()
+                // Free the server slot as soon as audio arrives so the next request flies out while
+                // this phone trims silence and encodes AAC in parallel.
+                onAnswered()
+            } ?: return null
+        val renderMs = now() - startedAt
+        val prepared =
+            withContext(encodeContext) {
+                val trimmed = TtsPcmPlanning.trimSilence(parsed)
+                PreparedClip(trimmed.pcm.isEmpty(), trimmed.durationMs, store.prepareClip(trimmed))
+            }
+        stats.add(sentence.length, prepared.durationMs, renderMs)
+        return prepared
     }
 
     /** A removed job's unfinished version is dropped now; a paused one keeps it to resume. */
@@ -592,6 +607,13 @@ internal class NarrationGenerator(
 
 private fun NarrationRecipe.characters(): Long = sentences.sumOf { it.length.toLong() } + (title?.length ?: 0)
 
+/** Encoded clip bytes ready for disk, produced off the sequential write loop. */
+private class PreparedClip(
+    val empty: Boolean,
+    val durationMs: Long,
+    val bytes: ByteArray,
+)
+
 /**
  * The sentences generating ahead of the one being written. At most [NarrationSynthesizer.parallelism]
  * are unanswered at once, which is what the place takes. Finished clips wait here for their turn, up
@@ -604,9 +626,9 @@ private class ClipsAhead(
     private val voice: NarrationSynthesizer,
     private val count: Int,
     private val needsSynthesis: (Int) -> Boolean,
-    private val synthesize: suspend (Int) -> TtsPcmClip?,
+    private val synthesize: suspend (Int, onAnswered: () -> Unit) -> PreparedClip?,
 ) {
-    private val clips = HashMap<Int, Deferred<TtsPcmClip?>>()
+    private val clips = HashMap<Int, Deferred<PreparedClip?>>()
     private val unanswered = AtomicInteger()
     private val answers = Channel<Unit>(Channel.CONFLATED)
     private var next = 0
@@ -622,16 +644,23 @@ private class ClipsAhead(
     }
 
     /** The sentence at [index] when it was started ahead; it is the caller's from then on. */
-    fun take(index: Int): Deferred<TtsPcmClip?>? = clips.remove(index)
+    fun take(index: Int): Deferred<PreparedClip?>? = clips.remove(index)
 
-    fun start(index: Int): Deferred<TtsPcmClip?> {
+    fun start(index: Int): Deferred<PreparedClip?> {
         unanswered.incrementAndGet()
         return scope.async {
+            var released = false
+            val release = {
+                if (!released) {
+                    released = true
+                    unanswered.decrementAndGet()
+                    answers.trySend(Unit)
+                }
+            }
             try {
-                synthesize(index)
+                synthesize(index, release)
             } finally {
-                unanswered.decrementAndGet()
-                answers.trySend(Unit)
+                release()
             }
         }
     }
@@ -642,7 +671,7 @@ private class ClipsAhead(
      * this one.
      */
     suspend fun await(
-        pending: Deferred<TtsPcmClip?>,
+        pending: Deferred<PreparedClip?>,
         writing: Int,
         interrupted: Deferred<*>,
     ): Any? {

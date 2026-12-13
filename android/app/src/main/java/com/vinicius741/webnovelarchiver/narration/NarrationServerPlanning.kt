@@ -82,10 +82,21 @@ internal object NarrationServerPlanning {
     }
 
     /**
-     * One sentence per model copy, plus one waiting on the server so a copy never idles while the
-     * next request travels over the network.
+     * Sentences to keep in flight for a server currently offering [slots]: two queued ahead when
+     * multiple slots run (so back-to-back short sentences never starve a slot for a network round
+     * trip), or one ahead when scaled down to a single slot under memory pressure.
      */
-    fun inFlight(info: NarrationServerInfo): Int = (info.workers.coerceAtLeast(1) + 1).coerceAtMost(MAX_IN_FLIGHT)
+    fun inFlightForSlots(
+        slots: Int,
+        cap: Int = MAX_IN_FLIGHT,
+    ): Int {
+        val active = slots.coerceAtLeast(1)
+        val queueAhead = if (active >= 2) 2 else 1
+        return (active + queueAhead).coerceIn(1, cap)
+    }
+
+    /** Initial in-flight cap from the server's reported worker count. */
+    fun inFlight(info: NarrationServerInfo): Int = inFlightForSlots(info.workers)
 
     /** Connect timeout while a later address is still left to try; the last address gets the client's usual one. */
     const val FALLBACK_CONNECT_TIMEOUT_MS = 2_500

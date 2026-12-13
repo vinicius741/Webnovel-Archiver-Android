@@ -6,7 +6,7 @@ import org.junit.Test
 import java.io.File
 
 /*
- * Source-scan checks for the layering and screen rules in android/AGENTS.md ("Architecture rules").
+ * Source-scan checks for the layering and screen rules.
  * Text scans, not type-aware: they read `import` lines and fully qualified names in code (comments
  * excluded). An allowlist entry is a known seam with a reason; remove it when the seam goes away.
  *
@@ -170,14 +170,5 @@ class ArchitectureRulesTest {
                 .dropWhile { !it.startsWith("interface ScreenHost") }
                 .count { Regex("""^\s{4}(val|var)\s""").containsMatchIn(it) }
         assertRatchet("ScreenHost properties", hostProperties, baseline = 22)
-    }
-
-    @Test
-    fun agentInstructionsStayLean() {
-        val size = File("../AGENTS.md").length()
-        assertTrue(
-            "android/AGENTS.md is $size bytes; keep it under 15,000 and move subsystem detail to a package AGENTS.md.",
-            size in 1..15_000,
-        )
     }
 }

@@ -68,6 +68,31 @@ interface PdfPages {
     /** The first page as a JPEG, or null when it cannot be rendered. */
     fun firstPageImage(file: File): ByteArray?
 
+    /**
+     * Where each page's text-layer lines are, as page boxes: an empty list for a page without text.
+     * Empty when the positions cannot be read (before Android 15).
+     */
+    fun textBoxes(file: File): List<List<PageBox>> = emptyList()
+
+    /**
+     * The pictures on each of [pages] (see [PdfPictures.find]), top to bottom; a page without any is
+     * left out. [textBoxes] gives a page's text lines to leave out of the search, or null when they
+     * are not known. [onPage] runs before each page so long books can report progress or throw to
+     * cancel.
+     */
+    fun pictures(
+        file: File,
+        pages: List<Int>,
+        textBoxes: (page: Int) -> List<PageBox>?,
+        onPage: (done: Int) -> Unit = {},
+    ): Map<Int, List<PageBox>>
+
+    /** [pictures] as JPEGs sized for reading, leaving out any that cannot be rendered. */
+    fun pictureImages(
+        file: File,
+        pictures: List<PagePicture>,
+    ): Map<PagePicture, ByteArray>
+
     /** Opens [file] to recognize the text printed on its page images (OCR). */
     fun recognizer(file: File): PdfPageRecognizer
 }
@@ -78,4 +103,7 @@ interface PdfPageRecognizer : java.io.Closeable {
 
     /** The lines of text found on page [index], in reading order. */
     fun recognize(index: Int): List<OcrLine>
+
+    /** The size in pixels of the image [recognize] reads for page [index], which its line boxes use. */
+    fun imageSize(index: Int): Pair<Int, Int>? = null
 }

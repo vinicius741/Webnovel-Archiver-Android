@@ -1,6 +1,7 @@
 package com.vinicius741.webnovelarchiver.cleanup
 
 import org.jsoup.Jsoup
+import org.jsoup.nodes.Document
 import org.jsoup.nodes.Element
 import org.jsoup.nodes.TextNode
 
@@ -8,7 +9,10 @@ import org.jsoup.nodes.TextNode
 object HtmlCleanup {
     fun htmlToFormattedText(html: String): String {
         if (html.isBlank()) return ""
-        val doc = Jsoup.parseBodyFragment(html)
+        return htmlToFormattedText(Jsoup.parseBodyFragment(html))
+    }
+
+    internal fun htmlToFormattedText(doc: Document): String {
         doc.select("script,style,noscript,iframe").remove()
         val lines = mutableListOf<String>()
         val blockTags = setOf("p", "div", "h1", "h2", "h3", "h4", "h5", "h6", "ul", "ol", "blockquote", "table")

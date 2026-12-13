@@ -238,18 +238,51 @@ class PdfOcrCache(
         private val dir: File,
     ) {
         /** Page [index]'s saved text, or null when it has not been recognized yet. */
-        fun page(index: Int): String? = File(dir, "$index.txt").takeIf { it.isFile }?.readText()
+        fun page(index: Int): String? = File(dir, "$index.v2.txt").takeIf { it.isFile }?.readText()
+
+        fun legacyPage(index: Int): String? = File(dir, "$index.txt").takeIf { it.isFile }?.readText()
 
         fun save(
             index: Int,
             text: String,
         ) {
+            write(index, "v2.txt", text)
+            File(dir, "$index.txt").delete()
+        }
+
+        /**
+         * Where page [index]'s recognized lines are, for finding its pictures; null when they were not
+         * saved (pages recognized before pictures were found).
+         */
+        fun boxes(index: Int): List<PageBox>? =
+            File(dir, "$index.boxes").takeIf { it.isFile }?.readLines()?.mapNotNull { line ->
+                line
+                    .split(' ')
+                    .mapNotNull(String::toFloatOrNull)
+                    .let(PageBox::of)
+            }
+
+        fun saveBoxes(
+            index: Int,
+            boxes: List<PageBox>,
+        ) = write(index, "boxes", boxes.joinToString("\n") { "${it.left} ${it.top} ${it.right} ${it.bottom}" })
+
+        private fun write(
+            index: Int,
+            extension: String,
+            content: String,
+        ) {
             dir.mkdirs()
             // A unique temporary name: two copies of one scan read at once save the same pages.
             val partial = File.createTempFile("page$index-", ".part", dir)
             try {
-                partial.writeText(text)
-                if (!partial.renameTo(File(dir, "$index.txt"))) throw IOException("Could not save the recognized text of page ${index + 1}")
+                partial.writeText(content)
+                if (!partial.renameTo(
+                        File(dir, "$index.$extension"),
+                    )
+                ) {
+                    throw IOException("Could not save the recognized text of page ${index + 1}")
+                }
             } finally {
                 partial.delete()
             }

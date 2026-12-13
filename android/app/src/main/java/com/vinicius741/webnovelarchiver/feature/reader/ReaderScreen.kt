@@ -1,7 +1,10 @@
 package com.vinicius741.webnovelarchiver.feature.reader
 
+import android.content.Intent
 import android.view.Gravity
 import android.view.View
+import android.webkit.WebResourceRequest
+import android.webkit.WebResourceResponse
 import android.webkit.WebView
 import android.webkit.WebViewClient
 import android.widget.FrameLayout
@@ -10,6 +13,7 @@ import android.widget.LinearLayout
 import android.widget.ProgressBar
 import com.vinicius741.webnovelarchiver.BuildConfig
 import com.vinicius741.webnovelarchiver.R
+import com.vinicius741.webnovelarchiver.app.readerDocuments
 import com.vinicius741.webnovelarchiver.data.diagnostics.ActivityCategory
 import com.vinicius741.webnovelarchiver.data.diagnostics.ActivityLog
 import com.vinicius741.webnovelarchiver.feature.narration.narration
@@ -53,7 +57,7 @@ private fun ScreenHost.readerModel(route: AppRoute.Reader): ReaderScreenModel =
         ReaderScreenModel(
             storyId = route.storyId,
             chapterId = route.chapterId,
-            data = RepositoryReaderData(repository, narration, ttsEngine, readerDocumentPalette()),
+            data = RepositoryReaderData(repository, narration, ttsEngine, readerDocumentPalette(), app.readerDocuments),
             playback = ServiceReaderPlayback(this),
         )
     }
@@ -155,8 +159,7 @@ private class ReaderRenderer(
             WebView(app).apply {
                 // JS is safe only because the HTML was sanitized; file/content access stays locked down.
                 WebViewSafety.applyReaderSettings(this, enableTtsHighlight = true)
-                // Perf sessions only: onPageFinished marks actual content presentation.
-                attachReaderPaintTracking(this)
+                attachReaderClient(this, document.images)
                 setBackgroundColor(pageColor)
                 tag = READER_PAGE_TAG
             }
@@ -385,16 +388,36 @@ private fun recordReaderPreparingForPerf(
     if (BuildConfig.DEBUG) PerfInstrumentation.recordReaderPreparing(storyId, chapterId)
 }
 
-/** Release never sets a WebViewClient; debug sessions mark onPageFinished as content painted. */
-private fun attachReaderPaintTracking(reader: WebView) {
-    if (!BuildConfig.DEBUG) return
+internal fun attachReaderClient(
+    reader: WebView,
+    images: Map<String, ReaderImage>,
+) {
+    if (!BuildConfig.DEBUG && images.isEmpty()) return
     reader.webViewClient =
         object : WebViewClient() {
+            override fun shouldOverrideUrlLoading(
+                view: WebView,
+                request: WebResourceRequest,
+            ): Boolean {
+                if (request.isForMainFrame && request.url.scheme in setOf("https", "http", "mailto")) {
+                    runCatching { view.context.startActivity(Intent(Intent.ACTION_VIEW, request.url)) }
+                }
+                return true
+            }
+
+            override fun shouldInterceptRequest(
+                view: WebView,
+                request: WebResourceRequest,
+            ): WebResourceResponse? {
+                val image = images[request.url.toString()] ?: return null
+                return WebResourceResponse(image.mimeType, null, image.bytes.inputStream())
+            }
+
             override fun onPageFinished(
                 view: WebView?,
                 url: String?,
             ) {
-                PerfInstrumentation.recordReaderPainted()
+                if (BuildConfig.DEBUG) PerfInstrumentation.recordReaderPainted()
             }
         }
 }

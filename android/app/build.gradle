@@ -47,8 +47,8 @@ android {
         applicationId 'com.vinicius741.webnovelarchiver.nativeapp'
         minSdk 26
         targetSdk 36
-        versionCode 63
-        versionName '1.2.20-native'
+        versionCode 66
+        versionName '1.2.23-native'
         testInstrumentationRunner 'androidx.test.runner.AndroidJUnitRunner'
         // Native ABIs are set per build type below, not here: AGP merges defaultConfig and build
         // type abiFilters as a union, so a list here could not be narrowed for release.
@@ -201,6 +201,17 @@ tasks.register('releaseCheck') {
     group = 'verification'
     description = 'Runs the ci gate plus Android lint and the Kotlin file-size cap.'
     dependsOn 'ci', 'checkKotlinFileSize', 'lintDebug'
+}
+
+// The architecture tests read repository files that are not compile inputs (instruction text, docs, build and
+// CI files, hooks). Declare them so a cached test result never hides a change to one of them.
+tasks.withType(Test).configureEach {
+    inputs.files(fileTree(rootDir.parentFile) {
+        include '*.md', 'docs/**', '.agents/**', 'design/**/*.md', '.github/workflows/**', '.claude/settings.json',
+            '.claude/hooks/**', 'android/**/AGENTS.md', 'android/gradlew', 'android/app/*.gradle', 'android/app/*.yml',
+            'android/app/*.xml', 'android/app/*.pro', 'android/app/gradle.lockfile'
+        exclude '**/build/**', '**/.gradle/**', '**/node_modules/**'
+    }).withPathSensitivity(PathSensitivity.RELATIVE).withPropertyName('repoTextInputs')
 }
 
 dependencies {
