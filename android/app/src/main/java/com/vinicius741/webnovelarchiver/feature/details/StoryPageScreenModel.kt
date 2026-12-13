@@ -1,5 +1,7 @@
 package com.vinicius741.webnovelarchiver.feature.details
 
+import com.vinicius741.webnovelarchiver.data.diagnostics.ActivityCategory
+import com.vinicius741.webnovelarchiver.data.diagnostics.ActivityLog
 import com.vinicius741.webnovelarchiver.data.repository.AppRepository
 import com.vinicius741.webnovelarchiver.data.repository.DownloadUiSnapshot
 import com.vinicius741.webnovelarchiver.domain.model.ChapterFilterSettings
@@ -11,6 +13,7 @@ import com.vinicius741.webnovelarchiver.download.DownloadPacingSnapshot
 import com.vinicius741.webnovelarchiver.download.DownloadPacingUiPlanning
 import com.vinicius741.webnovelarchiver.download.DownloadPacingUiStatus
 import com.vinicius741.webnovelarchiver.feature.story.OptimisticStoryEdits
+import com.vinicius741.webnovelarchiver.feature.story.StoryEdit
 import com.vinicius741.webnovelarchiver.feature.story.StoryEditPlanning
 import com.vinicius741.webnovelarchiver.navigation.ScreenModel
 import com.vinicius741.webnovelarchiver.operations.StoryOperationState
@@ -79,6 +82,12 @@ interface StoryPageData {
         chapterId: String,
     ): Boolean
 
+    /** False when the story is gone. */
+    suspend fun rename(
+        storyId: String,
+        title: String,
+    ): Boolean
+
     /** The saved Chapters filter. */
     fun chapterFilter(): String
 
@@ -98,6 +107,15 @@ internal class RepositoryStoryPageData(
         chapterId: String,
     ): Boolean = repository.toggleBookmark(storyId, chapterId) != null
 
+    override suspend fun rename(
+        storyId: String,
+        title: String,
+    ): Boolean {
+        repository.renameStory(storyId, title) ?: return false
+        ActivityLog.record(ActivityCategory.LIBRARY, "story_renamed", "storyId" to storyId, "title" to title)
+        return true
+    }
+
     override fun chapterFilter(): String = repository.chapterFilterSettings.get().filterMode
 
     override suspend fun saveChapterFilter(mode: String) = repository.chapterFilterSettings.save(ChapterFilterSettings(mode))
@@ -110,7 +128,7 @@ internal class RepositoryStoryPageData(
  * Its sources are observed only while a renderer collects [state]. A renderer that starts from
  * [refresh] therefore never draws a stale state, and nothing ticks while the page is off screen.
  *
- * Quick edits (the bookmark, the Chapters filter) show at once and are written behind the scenes,
+ * Quick edits (the bookmark, a new title, the Chapters filter) show at once and are written behind the scenes,
  * in tap order; a failed write rolls back and says so through [messages].
  */
 class StoryPageScreenModel(
@@ -174,6 +192,15 @@ class StoryPageScreenModel(
         val edit = StoryEditPlanning.bookmarkTap(shown, chapterId)
         scope.launch {
             if (!edits.commit(edit) { data.toggleBookmark(storyId, chapterId) }) message("Couldn't save the bookmark")
+        }
+    }
+
+    /** Gives a local novel the title the user typed; syncs keep it. A blank or unchanged title does nothing. */
+    fun rename(typed: String) {
+        val title = typed.trim()
+        if (title.isEmpty() || title == state.value.story?.title) return
+        scope.launch {
+            if (!edits.commit(StoryEdit.Rename(title)) { data.rename(storyId, title) }) message("Couldn't rename the novel")
         }
     }
 

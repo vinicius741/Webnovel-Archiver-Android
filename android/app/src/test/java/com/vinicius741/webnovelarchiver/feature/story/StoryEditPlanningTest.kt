@@ -81,6 +81,16 @@ class StoryEditPlanningTest {
     }
 
     @Test
+    fun aRenameShowsWhatTheRepositoryWrites() {
+        val withEpub = story.copy(title = "Scanned t1tle", epubPath = "epubs/s1/book.epub", epubStale = false)
+        listOf(story.copy(epubStale = false), withEpub).forEach {
+            val shown = StoryEditPlanning.apply(it, StoryEdit.Rename("Real Title"))
+            assertEquals(StoryMutations.rename(it, "Real Title"), shown)
+            assertSame(shown, StoryEditPlanning.apply(shown, StoryEdit.Rename("Real Title")))
+        }
+    }
+
+    @Test
     fun aiShowTogglesNeedTheAiVersion() {
         assertSame(story, StoryEditPlanning.apply(story, StoryEdit.ShowAiDescription(true)))
         assertSame(story, StoryEditPlanning.apply(story, StoryEdit.ShowAiCover(false)))

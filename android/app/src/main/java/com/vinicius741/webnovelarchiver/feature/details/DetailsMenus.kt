@@ -85,7 +85,12 @@ internal fun ScreenHost.showDetailsOverflow(story: com.vinicius741.webnovelarchi
                 )
             }
             if (provider?.descriptor?.isLocal == true) {
-                add(SheetRow("Rename", R.drawable.wna_edit, busyGuarded = true) { showRenameStoryDialog(story) })
+                add(
+                    SheetRow("Rename", R.drawable.wna_edit, busyGuarded = true) {
+                        val model = storyPageModel(story.id)
+                        showRenameStoryDialog(this@showDetailsOverflow, model.refresh().story?.title ?: story.title, model::rename)
+                    },
+                )
             }
             add(
                 SheetRow("Apply text cleanup", R.drawable.wna_cleaning, "Run your cleanup rules on saved chapters", busyGuarded = true) {
