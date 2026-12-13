@@ -20,6 +20,10 @@ sealed interface StoryEdit {
     data class ShowAiCover(
         val show: Boolean,
     ) : StoryEdit
+
+    data class Rename(
+        val title: String,
+    ) : StoryEdit
 }
 
 /** The edits a screen shows ahead of storage, in tap order; each is dropped once its write ends. */
@@ -64,6 +68,7 @@ object StoryEditPlanning {
                 }
             is StoryEdit.ShowAiCover ->
                 if (story.aiCoverPath.isNullOrBlank() || story.showAiCover == edit.show) story else story.copy(showAiCover = edit.show)
+            is StoryEdit.Rename -> withTitle(story, edit.title)
         }
 
     /** The bookmark edit for a tap on [chapterId]'s bookmark, as [shown] shows it: the bookmarked chapter clears it. */
@@ -71,6 +76,15 @@ object StoryEditPlanning {
         shown: Story,
         chapterId: String,
     ): StoryEdit.Bookmark = StoryEdit.Bookmark(if (shown.lastReadChapterId == chapterId) null else chapterId)
+
+    private fun withTitle(
+        story: Story,
+        title: String,
+    ): Story {
+        if (story.title == title && story.customTitle == title) return story
+        val hasEpub = story.epubPath != null || !story.epubPaths.isNullOrEmpty()
+        return story.copy(title = title, customTitle = title, epubStale = if (hasEpub) true else story.epubStale)
+    }
 
     private fun withBookmark(
         story: Story,

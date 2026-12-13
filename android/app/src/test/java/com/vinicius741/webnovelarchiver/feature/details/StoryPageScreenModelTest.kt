@@ -370,6 +370,47 @@ class StoryPageScreenModelTest {
         }
 
     @Test
+    fun aNewTitleIsTrimmedShownAtOnceAndSaved() =
+        runTest(dispatcher) {
+            val model = model()
+            observe(model)
+
+            model.rename("  Real Title ")
+            runCurrent()
+            assertEquals(
+                "Real Title",
+                model.state.value.story
+                    ?.title,
+            )
+            assertEquals("Real Title", data.story("s1")?.customTitle)
+
+            model.rename("   ")
+            model.rename("Real Title")
+            runCurrent()
+            assertEquals("a blank or unchanged title is not written", listOf("s1" to "Real Title"), data.renamed)
+        }
+
+    @Test
+    fun aRenameThatFailsRollsBackAndSaysSo() =
+        runTest(dispatcher) {
+            val model = model()
+            observe(model)
+            val messages = mutableListOf<String>()
+            backgroundScope.launch(dispatcher) { model.messages.toList(messages) }
+            data.renameSaves = false
+
+            model.rename("Real Title")
+            runCurrent()
+
+            assertEquals(
+                story.title,
+                model.state.value.story
+                    ?.title,
+            )
+            assertEquals(listOf("Couldn't rename the novel"), messages)
+        }
+
+    @Test
     fun aTabBuiltWhileTheFilterSavesOpensWithIt() =
         runTest(dispatcher) {
             val model = model()
@@ -440,6 +481,23 @@ class StoryPageScreenModelTest {
                 )
             }
             return saved
+        }
+
+        val renamed = mutableListOf<Pair<String, String>>()
+        var renameSaves = true
+
+        override suspend fun rename(
+            storyId: String,
+            title: String,
+        ): Boolean {
+            renamed += storyId to title
+            if (renameSaves) {
+                publish(
+                    library = state.value.library.map { if (it.id == storyId) StoryMutations.rename(it, title) else it },
+                    libraryChanged = true,
+                )
+            }
+            return renameSaves
         }
 
         override fun chapterFilter(): String = savedFilter

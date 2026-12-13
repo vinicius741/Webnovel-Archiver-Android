@@ -77,7 +77,7 @@ private fun renderOperationStrip(
  * patched.
  *
  * - An operation ending re-renders the tab: its results (new chapters, a cleaned text, an EPUB)
- *   reach every part of it.
+ *   reach every part of it. So does a new title, which the app bar and the hero show.
  * - An operation starting, or a finished AI cover starting or stopping to wait for review, redraws what shows it: the
  *   Overview re-renders, a tab beside the inner screen's hero pane rebuilds only the pane, and a
  *   tab without the hero updates its operation strip.
@@ -111,7 +111,8 @@ internal class StoryPageRenderer(
         val previous = applied
         if (!root.isAttachedToWindow || next == previous) return
         applied = next
-        if (previous.content != null && next.content == null) {
+        val renamed = previous.story != null && next.story != null && previous.story.title != next.story.title
+        if (renamed || (previous.content != null && next.content == null)) {
             host.renderRoute(host.navigator.current)
             return
         }

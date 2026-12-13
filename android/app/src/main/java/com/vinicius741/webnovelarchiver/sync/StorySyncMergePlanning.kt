@@ -130,6 +130,8 @@ object StorySyncMergePlanning {
             aiCoverContextChapterIndices = onDisk.aiCoverContextChapterIndices,
             aiCoverPhase = onDisk.aiCoverPhase,
             manualPatreonUrl = onDisk.manualPatreonUrl,
+            title = onDisk.customTitle ?: synced.title,
+            customTitle = onDisk.customTitle,
             patreonStats = if (patreonLinkKept) synced.patreonStats else onDisk.patreonStats,
             // The link is user-owned; the sync only refreshes the check status of the same collection.
             patreonEarlyAccess =

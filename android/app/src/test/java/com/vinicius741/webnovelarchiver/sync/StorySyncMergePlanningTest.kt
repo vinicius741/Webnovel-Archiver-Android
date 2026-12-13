@@ -94,6 +94,20 @@ class StorySyncMergePlanningTest {
     }
 
     @Test
+    fun foldKeepsATitleTheUserTyped() {
+        val chapters = listOf(chapter("10", downloaded = false))
+        val synced = syncedStory(chapters = chapters).copy(title = "Scanned t1tle")
+        val renamed = syncedStory(chapters = chapters).copy(title = "Real Title", customTitle = "Real Title")
+
+        val folded = StorySyncMergePlanning.foldConcurrentChanges(synced, renamed, RoyalRoadProvider)
+
+        assertEquals("Real Title", folded.title)
+        assertEquals("Real Title", folded.customTitle)
+        val untouched = StorySyncMergePlanning.foldConcurrentChanges(synced, syncedStory(chapters = chapters), RoyalRoadProvider)
+        assertEquals("Scanned t1tle", untouched.title)
+    }
+
+    @Test
     fun foldKeepsFreshStatsWhenTheManualLinkDidNotChange() {
         val chapters = listOf(chapter("10", downloaded = false))
         val fetched = PatreonRawStats(capturedAt = 2L)

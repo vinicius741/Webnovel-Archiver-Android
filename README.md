@@ -11,7 +11,7 @@ A local-first Android app for downloading, archiving, and reading webnovels offl
 - New-chapter tracking with a next-release estimate per novel, plus library tabs, search, filters, author views and popularity trends.
 - Trending: novels whose Patreon, readers, views or rating are rising right now.
 - Background story imports that respect site request limits and can be paused, verified through a site check, and resumed, even after the app closes.
-- Local folder import: each subfolder or book file (EPUB, text or PDF, with on-device text recognition for scanned PDFs) becomes a novel. Pictures come along: EPUB images show in the reader, and a PDF's pictures are cut out of their pages while the page's words stay text for reading and listening.
+- Local folder import: each subfolder or book file (EPUB, text or PDF, with on-device text recognition for scanned PDFs) becomes a novel. Pictures come along: EPUB images show in the reader, and a PDF's pictures are cut out of their pages while the page's words stay text for reading and listening. Rename a novel from its ⋮ menu when the file gives it the wrong title; syncing keeps the name.
 - EPUB export, text cleanup, and full library backup and restore.
 - A shareable diagnostics export for troubleshooting.
 - Patreon early-access chapters through your own account.
