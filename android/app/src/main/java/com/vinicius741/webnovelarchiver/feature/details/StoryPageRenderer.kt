@@ -15,6 +15,7 @@ import com.vinicius741.webnovelarchiver.ui.SCREEN_SIDE_PADDING_DP
 import com.vinicius741.webnovelarchiver.ui.Spacing
 import com.vinicius741.webnovelarchiver.ui.bindWhileAttached
 import com.vinicius741.webnovelarchiver.ui.dp
+import com.vinicius741.webnovelarchiver.ui.setAppBarTitle
 import com.vinicius741.webnovelarchiver.ui.tickerFlow
 import com.vinicius741.webnovelarchiver.ui.toast
 import kotlinx.coroutines.Dispatchers
@@ -103,6 +104,8 @@ internal class StoryPageRenderer(
     private var downloadPatchPending = false
 
     fun start() {
+        // A rename redraws before its save lands, so the app bar was built with the old name.
+        applied.story?.let { host.setAppBarTitle(it.title) }
         root.bindWhileAttached(host.scope, model.state) { apply(it) }
         root.bindWhileAttached(host.scope, model.messages) { host.toast(it) }
     }
