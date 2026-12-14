@@ -17,6 +17,24 @@ class AiCoverPlanningTest {
         )
 
     @Test
+    fun presetsGuideBothStagesAndCanBeReplacedWithoutChangingTheScene() {
+        val scene = "Letter the title \"Netherwitch\".\n\nA figure against the clouds."
+        for (style in CoverStyle.entries.filter { it != CoverStyle.FREE }) {
+            val messages = AiCoverPlanning.buildPromptMessages(storyWithChapters(1), emptyList(), style = style)
+            assertTrue(messages.last().content.contains(style.direction))
+            val painted = style.applyTo(scene)
+            assertTrue(painted.contains(style.direction))
+            assertEquals(style, CoverStyle.fromPrompt(painted))
+            assertEquals(painted, style.applyTo(painted))
+            assertEquals(CoverStyle.MANGA.applyTo(scene), CoverStyle.MANGA.applyTo(painted))
+            assertEquals(scene, CoverStyle.FREE.applyTo(painted))
+            assertEquals(scene, CoverStyle.sceneText(AiCoverPlanning.cleanGeneratedPrompt(painted)!!))
+        }
+        assertNull(CoverStyle.fromPrompt(scene))
+        assertEquals(scene, CoverStyle.FREE.applyTo(scene))
+    }
+
+    @Test
     fun `system prompt uses real newlines in evidence guidance`() {
         val prompt = AiCoverPlanning.buildPromptMessages(storyWithChapters(1), emptyList()).first().content
         assertFalse(prompt.contains("\\n"))

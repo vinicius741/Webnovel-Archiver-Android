@@ -390,11 +390,11 @@ data class AiSettings(
     val reasoningEfforts: Map<String, String> = emptyMap(),
 ) {
     companion object {
-        /** Cheap default so a fresh install works without forcing a model choice first. */
-        const val DEFAULT_DESCRIPTION_MODEL = "deepseek/deepseek-v4.1-flash-1017"
+        /** Default writer for descriptions and cover prompts. */
+        const val DEFAULT_DESCRIPTION_MODEL = "google/gemini-4-neon"
 
         /** Default image generator for AI covers. */
-        const val DEFAULT_IMAGE_MODEL = "meta/muse-image"
+        const val DEFAULT_IMAGE_MODEL = "google/gemini-nano-banana-3"
 
         /** Versioned TypeSafe Jev snapshot; a pinned id keeps cached chapter scores valid. */
         const val DEFAULT_DECISION_MODEL = "typesafe/jev-1.14"

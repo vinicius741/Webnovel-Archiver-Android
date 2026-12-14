@@ -57,7 +57,7 @@ internal enum class AiModelCatalog(
     val title: String,
     val manualHint: String,
 ) {
-    TEXT("AI Model", "Model id (e.g. deepseek/deepseek-v4.1-flash-1017)"),
+    TEXT("AI Model", "Model id (e.g. google/gemini-4-neon)"),
     DECISIONS("Decision Model", "Decision model id (e.g. typesafe/jev-1.14)"),
 }
 

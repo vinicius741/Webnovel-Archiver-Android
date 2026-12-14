@@ -10,6 +10,7 @@ import com.vinicius741.webnovelarchiver.ai.AiDescriptionJobCoordinator
 import com.vinicius741.webnovelarchiver.ai.AiJobForegroundService
 import com.vinicius741.webnovelarchiver.ai.CharacterJobCoordinator
 import com.vinicius741.webnovelarchiver.ai.CharacterJobState
+import com.vinicius741.webnovelarchiver.ai.CoverStyle
 import com.vinicius741.webnovelarchiver.app.appContainer
 import com.vinicius741.webnovelarchiver.data.repository.AppRepository
 import com.vinicius741.webnovelarchiver.data.repository.characterPortraits
@@ -231,12 +232,13 @@ private class CoordinatorAiControlsJobs(
     override fun startCover(
         storyId: String,
         kind: AiCoverJobKind,
+        style: CoverStyle,
         prompt: String?,
     ): Boolean {
         val started =
             when (kind) {
-                AiCoverJobKind.ONE_STEP -> covers.startOneShot(storyId)
-                AiCoverJobKind.PROMPT -> covers.startPromptDraft(storyId)
+                AiCoverJobKind.ONE_STEP -> covers.startOneShot(storyId, style)
+                AiCoverJobKind.PROMPT -> covers.startPromptDraft(storyId, style)
                 AiCoverJobKind.IMAGE -> covers.startImageDraft(storyId, requireNotNull(prompt))
             }
         if (started) AiJobForegroundService.start(context, "Generating AI cover...")

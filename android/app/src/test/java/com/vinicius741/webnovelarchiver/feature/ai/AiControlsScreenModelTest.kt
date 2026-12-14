@@ -5,6 +5,7 @@ import com.vinicius741.webnovelarchiver.ai.AiCoverJobKind
 import com.vinicius741.webnovelarchiver.ai.AiCoverJobState
 import com.vinicius741.webnovelarchiver.ai.CharacterJobKind
 import com.vinicius741.webnovelarchiver.ai.CharacterJobState
+import com.vinicius741.webnovelarchiver.ai.CoverStyle
 import com.vinicius741.webnovelarchiver.data.storage.AiCoverVersion
 import com.vinicius741.webnovelarchiver.domain.model.AiSettings
 import com.vinicius741.webnovelarchiver.domain.model.Chapter
@@ -179,12 +180,27 @@ class AiControlsScreenModelTest {
         }
 
     @Test
+    fun changingStyleKeepsTheTypedSceneAndAppliesItToTheImage() =
+        runTest(dispatcher) {
+            val model = model()
+            observe(model)
+            assertEquals(CoverStyle.PAINTERLY_ANIME, model.state.value.coverStyle)
+            model.typeCoverPrompt("A dragon")
+            model.selectCoverStyle(CoverStyle.MANGA)
+            val typed = model.state.value.coverPrompt
+            assertEquals("A dragon", typed?.text)
+            model.startCover(AiCoverJobKind.IMAGE, "A dragon")
+            assertEquals(CoverStyle.MANGA.applyTo("A dragon"), jobs.coverStarts.single().second)
+        }
+
+    @Test
     fun startingACoverHoldsTheAiSlotAndSeedsThePromptBox() =
         runTest(dispatcher) {
             attention.setCoverDraft("s1", draft)
             val model = model()
             observe(model)
 
+            model.selectCoverStyle(CoverStyle.FREE)
             model.startCover(AiCoverJobKind.IMAGE, "a dragon")
 
             assertEquals(listOf(AiCoverJobKind.IMAGE to "a dragon"), jobs.coverStarts)
@@ -394,6 +410,7 @@ class AiControlsScreenModelTest {
         override fun startCover(
             storyId: String,
             kind: AiCoverJobKind,
+            style: CoverStyle,
             prompt: String?,
         ): Boolean = coverStarts.add(kind to prompt)
 
