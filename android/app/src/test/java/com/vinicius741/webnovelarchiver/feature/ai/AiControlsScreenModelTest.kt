@@ -194,6 +194,42 @@ class AiControlsScreenModelTest {
         }
 
     @Test
+    fun theChosenStyleSurvivesLeavingTheTab() =
+        runTest(dispatcher) {
+            val first = model()
+            observe(first)
+            first.selectCoverStyle(CoverStyle.MANGA)
+            assertEquals(CoverStyle.MANGA, model().state.value.coverStyle)
+
+            first.typeCoverPrompt("A dragon")
+            assertEquals(CoverStyle.MANGA, model().state.value.coverStyle)
+        }
+
+    @Test
+    fun clearingOrReusingAPromptKeepsTheStyleItCameWith() =
+        runTest(dispatcher) {
+            attention.setCoverPrompt("s1", CoverStyle.MANGA.applyTo("A dragon"))
+            val model = model()
+            observe(model)
+
+            model.clearCoverPrompt()
+            runCurrent()
+            assertEquals(CoverStyle.MANGA, model.state.value.coverStyle)
+
+            model.reuseCoverPrompt(CoverStyle.PHOTO.applyTo("A castle"))
+            runCurrent()
+            assertEquals(CoverStyle.PHOTO, model.state.value.coverStyle)
+
+            model.reuseCoverPrompt("An older prompt")
+            runCurrent()
+            assertEquals(CoverStyle.FREE, model.state.value.coverStyle)
+
+            model.clearCoverPrompt()
+            runCurrent()
+            assertEquals(CoverStyle.PAINTERLY_ANIME, model.state.value.coverStyle)
+        }
+
+    @Test
     fun startingACoverHoldsTheAiSlotAndSeedsThePromptBox() =
         runTest(dispatcher) {
             attention.setCoverDraft("s1", draft)

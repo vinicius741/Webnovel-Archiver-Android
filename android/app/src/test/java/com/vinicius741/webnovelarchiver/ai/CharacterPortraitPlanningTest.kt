@@ -65,4 +65,11 @@ class CharacterPortraitPlanningTest {
         assertFalse(style.contains("black hair") || style.contains("green eyes") || style.contains("Lich King") || style.contains("gown"))
         assertNull(CharacterPortraitPlanning.styleOnly("She has black hair."))
     }
+
+    @Test fun `a preset cover passes its whole art direction to the portrait`() {
+        for (style in CoverStyle.entries.filter { it != CoverStyle.FREE }) {
+            val reference = CharacterPortraitPlanning.styleOnly(style.applyTo("A girl with black hair. Cold moonlight."))!!
+            assertEquals("${style.direction} Cold moonlight.", reference)
+        }
+    }
 }

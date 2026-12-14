@@ -309,7 +309,6 @@ internal class AiControlsScreenModel(
     private val operations: StoryOperations,
     scope: CoroutineScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate),
 ) : ScreenModel(scope) {
-    private var selectedStyle: CoverStyle? = null
     private var tab = AiControlsTab.COVER
     private var openCharacterId: String? = null
     private var supportingExpanded = false
@@ -427,7 +426,7 @@ internal class AiControlsScreenModel(
     // Cover
 
     fun selectCoverStyle(style: CoverStyle) {
-        selectedStyle = style
+        attention.setCoverStyle(storyId, style)
         refresh()
     }
 
@@ -462,12 +461,17 @@ internal class AiControlsScreenModel(
 
     /** Typing in the prompt box: kept for the next render without redrawing the tab. */
     fun typeCoverPrompt(text: String) {
-        selectedStyle = state.value.coverStyle
+        // The box holds only the scene, so the style its saved prompt carried is kept beside it.
+        attention.setCoverStyle(storyId, state.value.coverStyle)
         attention.setCoverPrompt(storyId, text, typed = true)
     }
 
     /** Empties the prompt box. A waiting new cover keeps its own record until the user decides on it. */
     fun clearCoverPrompt() {
+        // A preset outlives the prompt it came with; an older prompt without one gives way to the default.
+        state.value.coverStyle
+            .takeIf { it != CoverStyle.FREE }
+            ?.let { attention.setCoverStyle(storyId, it) }
         attention.setCoverPrompt(storyId, "")
         scope.launch {
             attempt { if (attention.state.value.coverDrafts[storyId] == null) data.deleteCoverWork(storyId) }
@@ -544,7 +548,7 @@ internal class AiControlsScreenModel(
                 attention.state.value.coverDrafts[storyId]
                     ?.let { closeCoverDraft(it.prompt) }
                 data.saveCoverPrompt(storyId, prompt)
-                selectedStyle = null
+                attention.setCoverStyle(storyId, null)
                 attention.setCoverPrompt(storyId, prompt)
             }
             reloadCoverParts()
@@ -628,7 +632,7 @@ internal class AiControlsScreenModel(
             coverDraft = held.coverDrafts[storyId],
             coverPrompt = held.coverPrompts[storyId],
             coverStyle =
-                selectedStyle ?: savedPrompt?.takeIf { it.isNotBlank() }?.let { CoverStyle.fromPrompt(it) ?: CoverStyle.FREE }
+                held.coverStyles[storyId] ?: savedPrompt?.takeIf { it.isNotBlank() }?.let { CoverStyle.fromPrompt(it) ?: CoverStyle.FREE }
                     ?: CoverStyle.PAINTERLY_ANIME,
             descriptionDraft = held.descriptionDrafts[storyId],
             charactersUnseen = storyId in held.unseenCharacters,

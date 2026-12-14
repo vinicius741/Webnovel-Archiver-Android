@@ -85,13 +85,17 @@ internal object CharacterPortraitPlanning {
     /**
      * The art-direction part of a cover prompt: its sentences that name no person or physical trait.
      * The cover shows another character (usually the lead), and a portrait that read "black hair,
-     * green eyes" there painted those on a blonde, blue-eyed sister.
+     * green eyes" there painted those on a blonde, blue-eyed sister. A preset's own direction describes
+     * no one, so it is kept whole: Photorealistic names skin texture.
      */
     internal fun styleOnly(coverPrompt: String): String? =
-        coverPrompt
-            .split(Regex("(?<=[.!?])\\s+"))
-            .filterNot { PERSONAL.containsMatchIn(it) || it.contains('"') }
-            .joinToString(" ")
+        (
+            listOfNotNull(CoverStyle.fromPrompt(coverPrompt)?.direction) +
+                CoverStyle
+                    .sceneText(coverPrompt)
+                    .split(Regex("(?<=[.!?])\\s+"))
+                    .filterNot { PERSONAL.containsMatchIn(it) || it.contains('"') }
+        ).joinToString(" ")
             .take(MAX_STYLE_REFERENCE_CHARS)
             .trim()
             .takeIf { it.length >= MIN_STYLE_CHARS }
@@ -156,7 +160,7 @@ internal object CharacterPortraitPlanning {
         under a hood rather than inventing it, but keep the character large and clearly visible. Use the bio
         and description only for role, mood and setting, never for physical traits.
 
-        Art direction. Ask for one flat 2:3 portrait illustration whose artwork fills the canvas to every edge,
+        Art direction. Ask for one 2:3 portrait image whose artwork fills the canvas to every edge,
         with the character as the clear focal subject following the FRAMING. When cover_style_reference is
         present, match its medium, rendering style, palette and lighting so the portrait looks like it belongs
         with the novel's cover, but take nothing else from it: it describes a different picture, so never its
