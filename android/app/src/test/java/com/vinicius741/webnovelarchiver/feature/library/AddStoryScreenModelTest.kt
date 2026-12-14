@@ -4,7 +4,6 @@ import com.vinicius741.webnovelarchiver.domain.model.StoryImport
 import com.vinicius741.webnovelarchiver.domain.model.Tab
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
@@ -15,7 +14,7 @@ class AddStoryScreenModelTest {
     private var tabs = listOf(Tab(id = "b", name = "Later", order = 1), Tab(id = "a", name = "First", order = 0))
     private var libraryTab: String? = "b"
 
-    private fun model() = AddStoryScreenModel({ tabs }, { libraryTab }, scope = CoroutineScope(Job()))
+    private fun model() = AddStoryScreenModel({ tabs }, { libraryTab }, scope = CoroutineScope(Dispatchers.Unconfined))
 
     @Test
     fun newStoriesGoToTheLibrarysTabElseTheFirstTabUntilOneIsPicked() {
