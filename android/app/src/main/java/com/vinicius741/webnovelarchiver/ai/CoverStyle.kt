@@ -18,9 +18,11 @@ enum class CoverStyle(
         "Manga",
         "Draw a monochrome manga illustration in black ink on white, with varied line weights, deep spot blacks and delicate screentones.",
     ),
-    OIL(
-        "Oil painting",
-        "Paint in realistic oils with visible bristle strokes, rich glazes, dramatic light and shadow, and softly lost edges in the distance.",
+    GRITTY_ANIME(
+        "Gritty anime",
+        "Draw a gritty full-color light novel illustration from a slightly tilted low angle. Use angular anime features, " +
+            "scratchy ink contours, dense crosshatching, deep black shadows and fine printed halftones. " +
+            "Contrast amber rim light with muted violet-gray shadows, keeping the expression sharply defined.",
     ),
     PHOTO(
         "Photorealistic",

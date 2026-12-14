@@ -62,7 +62,7 @@ private fun Context.styleTile(
             CoverStyle.PAINTERLY_ANIME -> R.drawable.cover_style_0
             CoverStyle.CEL_ANIME -> R.drawable.cover_style_1
             CoverStyle.MANGA -> R.drawable.cover_style_2
-            CoverStyle.OIL -> R.drawable.cover_style_3
+            CoverStyle.GRITTY_ANIME -> R.drawable.cover_style_3
             CoverStyle.PHOTO -> R.drawable.cover_style_4
             CoverStyle.NOUVEAU -> R.drawable.cover_style_5
             CoverStyle.FREE -> error("No preset has no preview")
