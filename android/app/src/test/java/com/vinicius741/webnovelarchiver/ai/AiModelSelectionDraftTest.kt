@@ -30,13 +30,13 @@ class AiModelSelectionDraftTest {
     }
 
     @Test
-    fun `confirmation pairs model and supported effort or model default`() {
+    fun `confirmation pairs model with a supported effort or an explicit model default`() {
         val models = listOf(OpenRouterModel("a", "A", "0", "0", reasoning = OpenRouterReasoningOptions(listOf("high"), true)))
         val draft = AiModelSelectionDraft(AiSettings(), "a")
-        assertEquals(AiModelSelection("a", "default"), draft.selection(models))
-        draft.selectEffort("high")
         assertEquals(AiModelSelection("a", "high"), draft.selection(models))
-        draft.selectEffort("none")
+        draft.selectEffort("default")
         assertEquals(AiModelSelection("a", "default"), draft.selection(models))
+        draft.selectEffort("none")
+        assertEquals(AiModelSelection("a", "high"), draft.selection(models))
     }
 }

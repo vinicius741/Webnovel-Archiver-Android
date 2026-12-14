@@ -71,8 +71,8 @@ class AiReasoningRequestsTest {
                     """{"data":[{"id":"m","reasoning":{"supported_efforts":["high"],"mandatory":true}}]}""",
                 ),
             )
-            assertEquals("high", client.reasoningEffortFor(AiSettings(reasoningEfforts = mapOf("m" to "high")), "m"))
-            assertNull(client.reasoningEffortFor(AiSettings(reasoningEfforts = mapOf("m" to "none")), "m"))
+            assertEquals("high", client.textLimitsFor(AiSettings(reasoningEfforts = mapOf("m" to "high")), "m").reasoningEffort)
+            assertEquals("high", client.textLimitsFor(AiSettings(reasoningEfforts = mapOf("m" to "none")), "m").reasoningEffort)
             assertEquals(1, server.requestCount)
         }
 
@@ -81,10 +81,10 @@ class AiReasoningRequestsTest {
         runBlocking {
             server.enqueue(MockResponse().setResponseCode(503).setBody("{}"))
             val settings = AiSettings(reasoningEfforts = mapOf("manual/model" to "medium"))
-            assertEquals("medium", client.reasoningEffortFor(settings, "manual/model"))
+            assertEquals("medium", client.textLimitsFor(settings, "manual/model").reasoningEffort)
             assertNull(client.cachedModels)
             server.enqueue(MockResponse().setBody("""{"data":[{"id":"manual/model"}]}"""))
-            assertNull(client.reasoningEffortFor(settings, "manual/model"))
+            assertNull(client.textLimitsFor(settings, "manual/model").reasoningEffort)
             assertEquals(2, server.requestCount)
         }
 }

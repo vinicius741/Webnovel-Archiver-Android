@@ -70,17 +70,47 @@ object AiReasoningPlanning {
         model: OpenRouterModel?,
     ): String? {
         val selected = settings.reasoningEfforts[modelId] ?: AiReasoningEffort.LEGACY_DEFAULT
-        return selected.takeIf { it in allowedEfforts(model) }
+        if (selected == AiReasoningEffort.MODEL_DEFAULT) return null
+        val allowed = allowedEfforts(model)
+        // Sending no level would let the model fall back to its own default, often "high".
+        val rank = AiReasoningEffort.levels.indexOf(selected)
+        return allowed.lastOrNull { AiReasoningEffort.levels.indexOf(it) <= rank } ?: allowed.firstOrNull()
+    }
+}
+
+/** Reasoning level and `max_tokens` for one text call. */
+internal data class AiTextLimits(
+    val reasoningEffort: String?,
+    val maxTokens: Int,
+) {
+    companion object {
+        /**
+         * Only a guard against a runaway reply: hidden reasoning counts toward it and unused room is
+         * not billed. Much higher could outlast the client's 180-second read timeout.
+         */
+        const val MAX_OUTPUT_TOKENS = 16_000
+
+        fun of(
+            settings: AiSettings,
+            modelId: String,
+            model: OpenRouterModel?,
+        ): AiTextLimits {
+            val ceiling = model?.maxCompletionTokens?.takeIf { it > 0 } ?: Long.MAX_VALUE
+            return AiTextLimits(
+                AiReasoningPlanning.effortFor(settings, modelId, model),
+                minOf(MAX_OUTPUT_TOKENS.toLong(), ceiling).toInt(),
+            )
+        }
     }
 }
 
 /** A failed public catalog lookup must not prevent generation with a manually entered model. */
-internal suspend fun OpenRouterClient.reasoningEffortFor(
+internal suspend fun OpenRouterClient.textLimitsFor(
     settings: AiSettings,
     modelId: String,
-): String? {
+): AiTextLimits {
     val models = modelsOrNull()
-    return AiReasoningPlanning.effortFor(settings, modelId, models?.firstOrNull { it.id == modelId })
+    return AiTextLimits.of(settings, modelId, models?.firstOrNull { it.id == modelId })
 }
 
 internal suspend fun OpenRouterClient.modelsOrNull(): List<OpenRouterModel>? =

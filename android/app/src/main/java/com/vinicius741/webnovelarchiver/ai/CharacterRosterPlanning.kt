@@ -15,7 +15,6 @@ import java.io.IOException
  * people among them with aliases merged, a role and a one-line bio.
  */
 internal object CharacterRosterPlanning {
-    const val MAX_OUTPUT_TOKENS = 6_000
     const val MAX_CHARACTERS = 24
 
     /** The simulator recognizes the roster call by this opening. */

@@ -49,15 +49,15 @@ class AiDescriptionEngine internal constructor(
         onProgress("Writing synopsis with ${settings.descriptionModel}...")
         val messages = AiDescriptionPlanning.buildMessages(story, chapters)
         val operationId = UUID.randomUUID().toString()
-        val reasoningEffort = client.reasoningEffortFor(settings, settings.descriptionModel)
+        val limits = client.textLimitsFor(settings, settings.descriptionModel)
         val result =
             try {
                 client.chatCompletion(
                     apiKey,
                     settings.descriptionModel,
                     messages,
-                    AiDescriptionPlanning.MAX_OUTPUT_TOKENS,
-                    reasoningEffort = reasoningEffort,
+                    limits.maxTokens,
+                    reasoningEffort = limits.reasoningEffort,
                 )
             } catch (error: OpenRouterEmptyCompletionException) {
                 recordUsage(

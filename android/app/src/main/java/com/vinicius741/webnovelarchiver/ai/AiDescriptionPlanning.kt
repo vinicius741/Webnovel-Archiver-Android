@@ -12,9 +12,6 @@ object AiDescriptionPlanning {
 
     internal const val MAX_TOTAL_CONTEXT_CHARS = 60_000
 
-    /** Leaves ample answer room even when the selected model internally reasons before responding. */
-    const val MAX_OUTPUT_TOKENS = 2_000
-
     /** Hard caps; the prompt's 120–180 word target stays advisory. */
     internal const val MAX_GENERATED_DESCRIPTION_CHARS = 2_400
     internal const val MAX_GENERATED_DESCRIPTION_WORDS = 260

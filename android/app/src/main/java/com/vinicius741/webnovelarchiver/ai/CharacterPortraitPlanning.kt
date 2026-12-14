@@ -14,7 +14,6 @@ import kotlin.random.Random
  * as a style reference so portraits look like they belong to the same book.
  */
 internal object CharacterPortraitPlanning {
-    const val MAX_OUTPUT_TOKENS = AiCoverPlanning.MAX_OUTPUT_TOKENS
     private const val MAX_STYLE_REFERENCE_CHARS = 3_000
 
     /** The simulator recognizes the portrait-prompt call by this opening. */

@@ -14,7 +14,7 @@ class AiReasoningPlanningTest {
     fun `catalog restricts levels and mandatory models cannot turn reasoning off`() {
         val model = model(OpenRouterReasoningOptions(listOf("xhigh", "high", "none", "future"), mandatory = true))
         assertEquals(listOf("high", "xhigh"), AiReasoningPlanning.allowedEfforts(model))
-        assertNull(AiReasoningPlanning.effortFor(AiSettings(reasoningEfforts = mapOf("m" to "none")), "m", model))
+        assertEquals("high", AiReasoningPlanning.effortFor(AiSettings(reasoningEfforts = mapOf("m" to "none")), "m", model))
     }
 
     @Test
@@ -35,9 +35,35 @@ class AiReasoningPlanningTest {
     }
 
     @Test
-    fun `existing low default is retained only when the catalog allows it`() {
+    fun `unsupported level falls back to the closest lower one, then the lowest offered`() {
+        fun effort(
+            selected: String?,
+            vararg supported: String,
+        ) = AiReasoningPlanning.effortFor(
+            AiSettings(reasoningEfforts = selected?.let { mapOf("m" to it) }.orEmpty()),
+            "m",
+            model(OpenRouterReasoningOptions(supported.toList())),
+        )
+        assertEquals("none", effort(null, "xhigh", "high", "none"))
+        assertEquals("minimal", effort(null, "high", "minimal", "none"))
+        assertEquals("high", effort("xhigh", "max", "high", "low"))
+        assertNull(effort("default", "xhigh", "high", "none"))
+    }
+
+    @Test
+    fun `output limit leaves room for reasoning and respects a lower model ceiling`() {
+        fun maxTokens(ceiling: Long?) =
+            AiTextLimits.of(AiSettings(), "m", OpenRouterModel("m", "Model", "0", "0", maxCompletionTokens = ceiling)).maxTokens
+        assertEquals(16_000, maxTokens(null))
+        assertEquals(16_000, maxTokens(943_718))
+        assertEquals(4_096, maxTokens(4_096))
+        assertEquals(16_000, AiTextLimits.of(AiSettings(), "m", null).maxTokens)
+    }
+
+    @Test
+    fun `existing low default is kept when allowed and never becomes the model default`() {
         assertEquals("low", AiReasoningPlanning.effortFor(AiSettings(), "m", model(OpenRouterReasoningOptions(null))))
-        assertNull(AiReasoningPlanning.effortFor(AiSettings(), "m", model(OpenRouterReasoningOptions(listOf("high")))))
+        assertEquals("high", AiReasoningPlanning.effortFor(AiSettings(), "m", model(OpenRouterReasoningOptions(listOf("high")))))
         assertNull(AiReasoningPlanning.effortFor(AiSettings(), "m", model(null)))
     }
 

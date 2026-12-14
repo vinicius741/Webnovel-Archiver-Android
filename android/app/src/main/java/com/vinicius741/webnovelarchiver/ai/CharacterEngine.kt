@@ -59,7 +59,6 @@ class CharacterEngine internal constructor(
             complete(
                 context,
                 CharacterRosterPlanning.buildMessages(context.story, candidates),
-                CharacterRosterPlanning.MAX_OUTPUT_TOKENS,
                 FEATURE_CHARACTERS,
                 UUID.randomUUID().toString(),
             )
@@ -121,7 +120,7 @@ class CharacterEngine internal constructor(
             )
         val prompt =
             AiCoverPlanning.cleanGeneratedPrompt(
-                complete(context, messages, CharacterPortraitPlanning.MAX_OUTPUT_TOKENS, FEATURE_PORTRAIT_PROMPT, operationId),
+                complete(context, messages, FEATURE_PORTRAIT_PROMPT, operationId),
             ) ?: error("The model returned an empty portrait prompt. Try again or pick a different model.")
         requireStory(storyId)
         onProgress("Painting ${character.name} with ${context.settings.imageModel}...")
@@ -219,16 +218,15 @@ class CharacterEngine internal constructor(
     private suspend fun complete(
         context: Context,
         messages: List<OpenRouterMessage>,
-        maxTokens: Int,
         feature: String,
         operationId: String,
     ): String {
         val model = context.settings.descriptionModel
-        val reasoningEffort = client.reasoningEffortFor(context.settings, model)
+        val limits = client.textLimitsFor(context.settings, model)
         repeat(2) { attempt ->
             val result =
                 try {
-                    client.chatCompletion(context.apiKey, model, messages, maxTokens, reasoningEffort = reasoningEffort)
+                    client.chatCompletion(context.apiKey, model, messages, limits.maxTokens, reasoningEffort = limits.reasoningEffort)
                 } catch (error: OpenRouterEmptyCompletionException) {
                     recordUsage(context.story.id, operationId, feature, model, error.receipt, OUTCOME_EMPTY)
                     if (attempt == 0) return@repeat

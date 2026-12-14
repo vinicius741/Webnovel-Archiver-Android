@@ -6,8 +6,8 @@ import kotlin.random.Random
 
 /** Pure planning for the two-stage cover request: prompt-writing messages and image parameters. */
 object AiCoverPlanning {
-    /** Room for a 700-word prompt after a reasoning model's thinking; tight budgets cause empty completions. */
-    const val MAX_OUTPUT_TOKENS = 4_000
+    /** The simulator recognizes the cover-prompt call by this opening. */
+    internal const val SYSTEM_OPENING = "You write the image prompt for a novel's cover"
 
     /**
      * Hard cap on the cleaned prompt sent to the image model. Grok Imagine documents no prompt limit
@@ -240,7 +240,7 @@ object AiCoverPlanning {
     private val SYSTEM_PROMPT =
         listOf(
             """
-            You write the image prompt for a novel's cover in a personal reading app. The app's owner
+            $SYSTEM_OPENING in a personal reading app. The app's owner
             archives web novels, and many arrive with a poor cover or none. Your reply is sent word for
             word to an image-generation model, and the picture it returns becomes that novel's cover in
             the library, seen mostly as a small thumbnail. The image model knows nothing about the novel

@@ -3,6 +3,7 @@ package com.vinicius741.webnovelarchiver.simulation
 import com.google.gson.JsonArray
 import com.google.gson.JsonObject
 import com.google.gson.JsonParser
+import com.vinicius741.webnovelarchiver.ai.AiCoverPlanning
 import com.vinicius741.webnovelarchiver.ai.CharacterPortraitPlanning
 import com.vinicius741.webnovelarchiver.ai.CharacterRosterPlanning
 import com.vinicius741.webnovelarchiver.app.AppTime
@@ -82,7 +83,7 @@ internal class SimulationResponder(
                                 .get("content")
                                 ?.asString
                                 ?.let {
-                                    it.startsWith("Write one image-generation prompt") ||
+                                    it.startsWith(AiCoverPlanning.SYSTEM_OPENING) ||
                                         it.startsWith(CharacterPortraitPlanning.SYSTEM_OPENING)
                                 } == true
                         }

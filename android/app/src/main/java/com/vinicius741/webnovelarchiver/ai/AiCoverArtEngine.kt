@@ -206,8 +206,9 @@ class AiCoverArtEngine internal constructor(
 
     /**
      * Retries exactly once on an empty reply (reasoning models sometimes burn the whole token
-     * budget before writing text) and once with a doubled budget on a truncated reply. HTTP
-     * failures are not retried — a second call can't fix auth or credits.
+     * budget before writing text) or a truncated one. The retry keeps the same budget: a reply that
+     * overruns it is a runaway, and a bigger one only costs more. HTTP failures are not retried —
+     * a second call can't fix auth or credits.
      */
     private suspend fun writeImagePrompt(
         context: CoverContext,
@@ -228,25 +229,17 @@ class AiCoverArtEngine internal constructor(
                 phase = selection.phase,
                 style = style,
             )
-        val reasoningEffort = client.reasoningEffortFor(context.settings, model)
+        val limits = client.textLimitsFor(context.settings, model)
         return try {
-            trackedPromptCompletion(apiKey, model, messages, AiCoverPlanning.MAX_OUTPUT_TOKENS, storyId, operationId, reasoningEffort)
+            trackedPromptCompletion(apiKey, model, messages, limits, storyId, operationId)
         } catch (error: OpenRouterEmptyCompletionException) {
             Timber.d(error, "Empty image-prompt completion; retrying once")
             onProgress("Empty reply from the model — retrying the image prompt...")
-            trackedPromptCompletion(apiKey, model, messages, AiCoverPlanning.MAX_OUTPUT_TOKENS, storyId, operationId, reasoningEffort)
+            trackedPromptCompletion(apiKey, model, messages, limits, storyId, operationId)
         } catch (error: OpenRouterTruncatedException) {
-            Timber.d(error, "Truncated image-prompt completion; retrying with a larger budget")
+            Timber.d(error, "Truncated image-prompt completion; retrying once")
             onProgress("The model overran its response limit — retrying the image prompt...")
-            trackedPromptCompletion(
-                apiKey,
-                model,
-                messages,
-                AiCoverPlanning.MAX_OUTPUT_TOKENS * 2,
-                storyId,
-                operationId,
-                reasoningEffort,
-            )
+            trackedPromptCompletion(apiKey, model, messages, limits, storyId, operationId)
         }
     }
 
@@ -255,14 +248,13 @@ class AiCoverArtEngine internal constructor(
         apiKey: String,
         model: String,
         messages: List<OpenRouterMessage>,
-        maxTokens: Int,
+        limits: AiTextLimits,
         storyId: String,
         operationId: String,
-        reasoningEffort: String?,
     ): String {
         val result =
             try {
-                client.chatCompletion(apiKey, model, messages, maxTokens, reasoningEffort = reasoningEffort)
+                client.chatCompletion(apiKey, model, messages, limits.maxTokens, reasoningEffort = limits.reasoningEffort)
             } catch (error: OpenRouterEmptyCompletionException) {
                 recordUsage(storyId, operationId, FEATURE_COVER_PROMPT, model, error.receipt, OUTCOME_EMPTY)
                 throw error
