@@ -10,6 +10,7 @@ import android.widget.LinearLayout
 import androidx.core.widget.doAfterTextChanged
 import com.vinicius741.webnovelarchiver.R
 import com.vinicius741.webnovelarchiver.ai.AiCoverDraft
+import com.vinicius741.webnovelarchiver.ai.CoverStyle
 import com.vinicius741.webnovelarchiver.feature.story.CoverViewerAction
 import com.vinicius741.webnovelarchiver.feature.story.CoverViewerItem
 import com.vinicius741.webnovelarchiver.feature.story.showCoverViewer
@@ -39,7 +40,7 @@ import kotlinx.coroutines.launch
  * Cover tab of the AI Controls screen, top to bottom: a "New cover ready" decision card while a
  * generated cover waits for review, the strip of every cover (source + saved AI versions; tap one
  * to use it, AiCoverVersionsUi.kt), and one "Make a new cover" card whose prompt box decides the
- * flow: empty = AI writes the prompt and paints it, filled = paint exactly that prompt. The billable
+ * flow: empty = AI writes the prompt and paints it, filled = paint the prompt in the selected style. The billable
  * job launchers live in AiCoverGeneration.kt. The source cover URL is never modified.
  */
 
@@ -193,11 +194,12 @@ private fun ScreenHost.addAiCoverMakerCard(
         return
     }
     val isBusy = state.aiJob != null || generating != null
-    val prompt = state.coverPrompt?.text ?: state.coverDraft?.prompt.orEmpty()
+    val prompt = CoverStyle.sceneText(state.coverPrompt?.text ?: state.coverDraft?.prompt.orEmpty())
     val cardView =
         container.card {
             addAiContextChaptersRow(this, render, forCover = true)
             addAiCoverPhaseRow(this, render)
+            addCoverStylePicker(render, isBusy)
             spacer(Space.MD)
             val field =
                 EditText(context).apply {
@@ -225,6 +227,8 @@ private fun ScreenHost.addAiCoverMakerCard(
                 hint.text =
                     if (blank) {
                         "Leave it empty and AI writes a prompt from the chapters, then paints it."
+                    } else if (state.coverStyle != CoverStyle.FREE) {
+                        "Applies the selected style to this prompt. Only the image call uses credits."
                     } else {
                         "Paints exactly this prompt. Only the image call uses credits."
                     }

@@ -79,11 +79,14 @@ class AiCoverJobCoordinator(
     fun isBusy(): Boolean = coordinator.isBusy()
 
     /** One-shot flow: image prompt + image in a single uninterrupted run. */
-    fun startOneShot(storyId: String): Boolean =
+    fun startOneShot(
+        storyId: String,
+        style: CoverStyle = CoverStyle.PAINTERLY_ANIME,
+    ): Boolean =
         coordinator.submit(AiCoverJobState(storyId, AiCoverJobKind.ONE_STEP, "Generating cover...")) { update ->
             val record =
                 AiCoverDraftRecord.Image(
-                    engine.draft(storyId, { message -> update { it.copy(message = message) } }) { prompt ->
+                    engine.draft(storyId, style, { message -> update { it.copy(message = message) } }) { prompt ->
                         if (repository.hasStory(storyId)) {
                             repository.saveAiCoverPromptDraft(storyId, prompt)
                             update { it.copy(persistedPrompt = prompt) }
@@ -94,9 +97,15 @@ class AiCoverJobCoordinator(
         }
 
     /** Staged flow, stage 1: writes the editable image prompt only. */
-    fun startPromptDraft(storyId: String): Boolean =
+    fun startPromptDraft(
+        storyId: String,
+        style: CoverStyle,
+    ): Boolean =
         coordinator.submit(AiCoverJobState(storyId, AiCoverJobKind.PROMPT, "Writing image prompt...")) { update ->
-            val record = AiCoverDraftRecord.PromptOnly(engine.draftPrompt(storyId) { message -> update { it.copy(message = message) } })
+            val record =
+                AiCoverDraftRecord.PromptOnly(
+                    engine.draftPrompt(storyId, style) { message -> update { it.copy(message = message) } },
+                )
             persistedEvent(storyId, AiCoverJobKind.PROMPT, record)
         }
 

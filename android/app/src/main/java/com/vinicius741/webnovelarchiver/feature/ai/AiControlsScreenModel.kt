@@ -6,6 +6,7 @@ import com.vinicius741.webnovelarchiver.ai.AiCoverJobState
 import com.vinicius741.webnovelarchiver.ai.AiCoverPlanning
 import com.vinicius741.webnovelarchiver.ai.AiDescriptionJobCoordinator
 import com.vinicius741.webnovelarchiver.ai.CharacterJobState
+import com.vinicius741.webnovelarchiver.ai.CoverStyle
 import com.vinicius741.webnovelarchiver.data.storage.AiCoverVersion
 import com.vinicius741.webnovelarchiver.domain.model.AiSettings
 import com.vinicius741.webnovelarchiver.domain.model.CharacterPortrait
@@ -91,6 +92,7 @@ internal data class AiControlsUiState(
     val coverJob: StoryOperationState? = null,
     val coverDraft: AiCoverDraft? = null,
     val coverPrompt: CoverPrompt? = null,
+    val coverStyle: CoverStyle = CoverStyle.PAINTERLY_ANIME,
     val descriptionDraft: String? = null,
     /** A character job finished while the Characters tab was not open. */
     val charactersUnseen: Boolean = false,
@@ -275,6 +277,7 @@ internal interface AiControlsJobs {
     fun startCover(
         storyId: String,
         kind: AiCoverJobKind,
+        style: CoverStyle,
         prompt: String?,
     ): Boolean
 
@@ -422,6 +425,11 @@ internal class AiControlsScreenModel(
 
     // Cover
 
+    fun selectCoverStyle(style: CoverStyle) {
+        attention.setCoverStyle(storyId, style)
+        refresh()
+    }
+
     /**
      * Starts a cover job on the process-wide coordinator: [AiCoverJobKind.IMAGE] paints [prompt],
      * [AiCoverJobKind.PROMPT] only writes a prompt, [AiCoverJobKind.ONE_STEP] does both.
@@ -434,13 +442,15 @@ internal class AiControlsScreenModel(
             message(WAIT_FOR_AI)
             return
         }
-        if (!jobs.startCover(storyId, kind, prompt)) {
+        val style = state.value.coverStyle
+        val imagePrompt = prompt?.let(style::applyTo)
+        if (!jobs.startCover(storyId, kind, style, imagePrompt)) {
             message("Please wait for the current cover generation to finish")
             return
         }
-        if (kind == AiCoverJobKind.IMAGE && prompt != null) {
+        if (kind == AiCoverJobKind.IMAGE && imagePrompt != null) {
             // The coordinator persists this prompt before calling the image model.
-            attention.setCoverPrompt(storyId, prompt)
+            attention.setCoverPrompt(storyId, imagePrompt)
             attention.setCoverDraft(storyId, null)
         }
         attention.markSeen(storyId, AiControlsTab.COVER)
@@ -450,10 +460,18 @@ internal class AiControlsScreenModel(
     }
 
     /** Typing in the prompt box: kept for the next render without redrawing the tab. */
-    fun typeCoverPrompt(text: String) = attention.setCoverPrompt(storyId, text, typed = true)
+    fun typeCoverPrompt(text: String) {
+        // The box holds only the scene, so the style its saved prompt carried is kept beside it.
+        attention.setCoverStyle(storyId, state.value.coverStyle)
+        attention.setCoverPrompt(storyId, text, typed = true)
+    }
 
     /** Empties the prompt box. A waiting new cover keeps its own record until the user decides on it. */
     fun clearCoverPrompt() {
+        // A preset outlives the prompt it came with; an older prompt without one gives way to the default.
+        state.value.coverStyle
+            .takeIf { it != CoverStyle.FREE }
+            ?.let { attention.setCoverStyle(storyId, it) }
         attention.setCoverPrompt(storyId, "")
         scope.launch {
             attempt { if (attention.state.value.coverDrafts[storyId] == null) data.deleteCoverWork(storyId) }
@@ -530,6 +548,7 @@ internal class AiControlsScreenModel(
                 attention.state.value.coverDrafts[storyId]
                     ?.let { closeCoverDraft(it.prompt) }
                 data.saveCoverPrompt(storyId, prompt)
+                attention.setCoverStyle(storyId, null)
                 attention.setCoverPrompt(storyId, prompt)
             }
             reloadCoverParts()
@@ -603,6 +622,7 @@ internal class AiControlsScreenModel(
             ai?.takeIf { it.kind == StoryOperationKind.AI_COVER }
                 ?: jobs.coverJobs.value[storyId]?.let { StoryOperationState(it.storyId, StoryOperationKind.AI_COVER, it.message) }
         val held = attention.state.value
+        val savedPrompt = held.coverPrompts[storyId]?.text ?: held.coverDrafts[storyId]?.prompt
         val characterJobs = jobs.characterJobs.value
         return AiControlsUiState(
             story = edits.shown(story),
@@ -611,6 +631,9 @@ internal class AiControlsScreenModel(
             coverJob = coverJob,
             coverDraft = held.coverDrafts[storyId],
             coverPrompt = held.coverPrompts[storyId],
+            coverStyle =
+                held.coverStyles[storyId] ?: savedPrompt?.takeIf { it.isNotBlank() }?.let { CoverStyle.fromPrompt(it) ?: CoverStyle.FREE }
+                    ?: CoverStyle.PAINTERLY_ANIME,
             descriptionDraft = held.descriptionDrafts[storyId],
             charactersUnseen = storyId in held.unseenCharacters,
             coverVersions = coverVersions,

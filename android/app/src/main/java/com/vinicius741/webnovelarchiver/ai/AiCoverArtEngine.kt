@@ -39,11 +39,12 @@ class AiCoverArtEngine internal constructor(
     /** One-shot flow: write the prompt then paint it; [onPromptReady] persists the billed prompt before painting. */
     suspend fun draft(
         storyId: String,
+        style: CoverStyle,
         onProgress: (String) -> Unit = {},
         onPromptReady: suspend (String) -> Unit = {},
     ): AiCoverDraft {
         val operationId = UUID.randomUUID().toString()
-        val prompt = draftPrompt(storyId, onProgress, operationId)
+        val prompt = draftPrompt(storyId, style, onProgress, operationId)
         onPromptReady(prompt)
         return draftImage(storyId, prompt, onProgress, operationId)
     }
@@ -51,11 +52,13 @@ class AiCoverArtEngine internal constructor(
     /** Stage 1: ask the description model for an image prompt, cleaned for user editing before the billable image call. */
     suspend fun draftPrompt(
         storyId: String,
+        style: CoverStyle,
         onProgress: (String) -> Unit = {},
-    ): String = draftPrompt(storyId, onProgress, UUID.randomUUID().toString())
+    ): String = draftPrompt(storyId, style, onProgress, UUID.randomUUID().toString())
 
     private suspend fun draftPrompt(
         storyId: String,
+        style: CoverStyle,
         onProgress: (String) -> Unit,
         operationId: String,
     ): String {
@@ -96,10 +99,11 @@ class AiCoverArtEngine internal constructor(
             writeImagePrompt(
                 context,
                 selection,
+                style,
                 onProgress,
                 operationId,
             )
-        return AiCoverPlanning.cleanGeneratedPrompt(rawPrompt)
+        return AiCoverPlanning.cleanGeneratedPrompt(rawPrompt)?.let(style::applyTo)
             ?: error("The model returned an empty image prompt. Try again or pick a different model.")
     }
 
@@ -208,6 +212,7 @@ class AiCoverArtEngine internal constructor(
     private suspend fun writeImagePrompt(
         context: CoverContext,
         selection: ChapterEvidencePlanning.Selection,
+        style: CoverStyle,
         onProgress: (String) -> Unit,
         operationId: String,
     ): String {
@@ -221,6 +226,7 @@ class AiCoverArtEngine internal constructor(
                 selection.passages,
                 earlierPassages = selection.earlierPassages,
                 phase = selection.phase,
+                style = style,
             )
         val reasoningEffort = client.reasoningEffortFor(context.settings, model)
         return try {

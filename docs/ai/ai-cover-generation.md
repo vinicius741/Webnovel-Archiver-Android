@@ -2,6 +2,14 @@
 
 Two billed stages through OpenRouter: the description model writes an image prompt from the novel, then the image model paints it. Decision-model calls pick the chapters and passages first. Shared AI rules are in `android/app/src/main/java/com/vinicius741/webnovelarchiver/ai/AGENTS.md`.
 
+## Art style
+
+New configurations use Gemini 4 Neon for writing and Nano Banana 3 for images through OpenRouter. Existing model selections stay in place.
+
+The Cover tab offers six illustrated presets. Painterly anime is the default for a fresh prompt. No preset lets the writer decide the medium or sends a custom prompt unchanged. The examples are local illustrations and cost no credits to browse.
+
+The writer plans the scene around the style. The app adds the actual style instructions as a separate paragraph for the image model. Saved prompts retain that paragraph. The editor separates it from the scene so switching styles needs only the image call. Older prompts open with No preset.
+
 ## Prompt writing
 
 - The image model sees only the prompt, never the book. The prompt must state every supported visual fact, and it must say what is on the cover rather than list exclusions.

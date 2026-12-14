@@ -1,6 +1,7 @@
 package com.vinicius741.webnovelarchiver.feature.ai
 
 import com.vinicius741.webnovelarchiver.ai.AiCoverDraft
+import com.vinicius741.webnovelarchiver.ai.CoverStyle
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -25,6 +26,7 @@ internal data class CoverPrompt(
  * - [coverDrafts]: a painted cover waiting for "Use it" or "Keep current" (persisted by the cover store
  *   too; this is the shown copy).
  * - [coverPrompts]: the Cover tab's prompt box, which jobs also rewrite.
+ * - [coverStyles]: the art style picked for the next cover. Absent = the one the prompt carries.
  * - The job chip's markers: finished results not yet looked at, failures not yet acknowledged
  *   (oldest first, keyed by [AiJobChipPlanning.failureKey]), and dismissed chip entries. Unseen covers
  *   are persisted by the repository instead (`aiCoverUnseen`).
@@ -33,6 +35,7 @@ internal data class AiAttentionState(
     val descriptionDrafts: Map<String, String> = emptyMap(),
     val coverDrafts: Map<String, AiCoverDraft> = emptyMap(),
     val coverPrompts: Map<String, CoverPrompt> = emptyMap(),
+    val coverStyles: Map<String, CoverStyle> = emptyMap(),
     val unseenDescriptions: Set<String> = emptySet(),
     val unseenCharacters: Set<String> = emptySet(),
     val failures: Map<String, AiJobFailure> = emptyMap(),
@@ -55,6 +58,11 @@ internal class AiAttention {
         storyId: String,
         draft: AiCoverDraft?,
     ) = mutableState.update { it.copy(coverDrafts = it.coverDrafts.with(storyId, draft)) }
+
+    fun setCoverStyle(
+        storyId: String,
+        style: CoverStyle?,
+    ) = mutableState.update { it.copy(coverStyles = it.coverStyles.with(storyId, style)) }
 
     /** Sets the prompt box. Typing ([typed]) keeps the revision, so the open tab is not redrawn under the cursor. */
     fun setCoverPrompt(

@@ -36,7 +36,7 @@ object AiCoverPlanning {
     internal val TITLE_LAYOUTS =
         listOf(
             "Title across the top third, set over open sky, ceiling or quiet background; focal subject in the lower two thirds.",
-            "Title large in the lower third, painted over the scene itself, with the subject rising above it.",
+            "Title large in the lower third, integrated into the scene itself, with the subject rising above it.",
             "Title centered in a band of natural negative space in the middle, the subject framed above and below it " +
                 "or partly behind the letters while every word stays legible.",
             "Title stacked down the left or right side, one or two words per line, the subject placed on the opposite side.",
@@ -68,6 +68,7 @@ object AiCoverPlanning {
         design: CoverDesign = randomDesign(),
         earlierPassages: List<ChapterEvidencePlanning.EvidencePassage> = emptyList(),
         phase: StoryPhase? = null,
+        style: CoverStyle = CoverStyle.PAINTERLY_ANIME,
     ): List<OpenRouterMessage> {
         val earlier = AiCoverContextPlanning.appearanceEvidence(earlierPassages, AiCoverContextPlanning.MAX_EARLIER_APPEARANCE_CHARS)
         val sourceData =
@@ -85,9 +86,16 @@ object AiCoverPlanning {
             )
         // Data first, request last: the task stays next to where the reply starts instead of ~30k tokens
         // above it, and a regeneration that only redraws the design reuses the provider's cached prefix.
+        val medium =
+            if (style == CoverStyle.FREE) {
+                "Choose a medium suited to the story."
+            } else {
+                "Art direction: ${style.direction} Plan the scene for this style. The app supplies the medium to the artist separately. " +
+                    "Omit medium and technique from your reply so the reader can change styles."
+            }
         val userContent =
             "$sourceData\n\n" +
-                "DESIGN_DIRECTION\nTitle layout: ${design.titleLayout}\nComposition: ${design.composition}\n\n" +
+                "DESIGN_DIRECTION\nTitle layout: ${design.titleLayout}\nComposition: ${design.composition}\n$medium\n\n" +
                 "Write the image prompt for this novel's cover from the SOURCE_DATA above, following this DESIGN_DIRECTION."
         return listOf(
             OpenRouterMessage(role = "system", content = SYSTEM_PROMPT),
@@ -306,12 +314,13 @@ object AiCoverPlanning {
             in the prompt. Name a lettering style that suits the genre and era, such as engraved serif,
             brush calligraphy, bold condensed sans, ornate fantasy capitals or distressed stencil. Ask
             for large, legible letters with strong contrast against what lies behind them, safe margins
-            from the edges, and a position clear of the subject's face or defining detail. You may break
-            the title across lines without changing its wording.
+            from the edges, and a position clear of the subject's face or defining detail. Break lines only
+            between whole words. For a single word, override any split or stacked layout and letter it
+            once, intact, across quiet space in the lower third with generous side margins.
 
-            The title is painted into the artwork and shares its canvas: the scene continues behind and
+            The title is integrated into the artwork and shares its canvas: the scene continues behind and
             around the letters. Describe it that way, because a title described as a caption tends to
-            come back as a separate strip, solid band or plaque under the illustration, which is the
+            come back as a separate strip, solid band or plaque under the image, which is the
             layout this app is trying to get away from. The title is the only writing on the cover: no
             author credit, genre label, logo or watermark.
 
@@ -345,7 +354,7 @@ object AiCoverPlanning {
 
             Art direction
 
-            Ask for one flat 2:3 portrait illustration whose artwork fills the canvas to every edge. It
+            Ask for one 2:3 portrait image whose artwork fills the canvas to every edge. It
             is the cover image itself, not a picture of a physical book, a page, a framed print or a 3D
             mockup. Show exactly one focal subject, the protagonist, prominent in the foreground of one coherent
             scene. When the story has multiple
@@ -356,8 +365,9 @@ object AiCoverPlanning {
             Follow the DESIGN_DIRECTION composition when the evidence can carry it. If it would force
             you to invent appearance or events, use the closest framing the evidence does support.
             Describe the subject, their pose or action, and the setting with concrete visual nouns taken
-            from the text. Medium, palette, lighting and mood are your design decisions: choose ones
-            that suit the genre and name them specifically. They must not introduce new story facts, so
+            from the text. Follow DESIGN_DIRECTION for the medium. Choose lighting and mood that suit
+            the genre. Separate the silhouette from a simpler background with clear value contrast.
+            Give the protagonist a purposeful gesture and one story-specific visual focus. These choices must not introduce new story facts, so
             no identity, anatomy, weapons, powers or events the text does not contain, and no stock
             fantasy props added for atmosphere. Leave out quality boilerplate such as "masterpiece",
             which gives the image model nothing to paint. Keep the design readable at thumbnail size,
@@ -374,7 +384,7 @@ object AiCoverPlanning {
             around the whole reply. Write about 350 to 700 words, at most 7,500 characters, as a few
             plain paragraphs of description. Start with the exact title lettering, its placement and its
             lettering style. Then describe the focal character with their life stage and every lasting
-            and phase trait, followed by clothing, pose and expression. Finish with the setting, composition, medium, palette and lighting. Describe
+            and phase trait, followed by clothing, pose and expression. Finish with the setting, composition and lighting. Describe
             the picture only: the image model needs no mention of chapters, metadata, tags or these
             instructions.
 
