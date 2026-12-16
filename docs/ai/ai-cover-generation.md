@@ -10,6 +10,22 @@ The Cover tab offers six illustrated presets. Painterly anime is the default for
 
 The writer plans the scene around the style. The app adds the actual style instructions as a separate paragraph for the image model. Saved prompts retain that paragraph. The editor separates it from the scene so switching styles needs only the image call. Older prompts open with No preset.
 
+Cinematic anime replaced Cel anime, which Nano Banana painted almost the same as Painterly anime. A saved prompt that opens with the old Cel paragraph opens as Cinematic anime (`CoverStyle.RETIRED`).
+
+A style paragraph changes the medium, not the light or colour: Nano Banana follows the scene's own lighting and palette over a one-line style. So the writer puts camera, lighting, palette, fine detail and title finish into the scene, ending with a "Lighting and color:" paragraph, and leaves the medium to the style.
+
+## Nano Banana findings
+
+Tested side by side against the old Grok pipeline (DeepSeek writer, Grok Imagine 2.0) in the local Cover Lab (`tools/cover-lab/`). Grok adds drama by itself. Nano Banana paints what the prompt says and falls back to flat, even, eye-level light, pale colour and sparse backgrounds. The writer prompt therefore asks for:
+
+- An apparent age as a number of years judged from the text, not only a life-stage label. Nano painted "adult" as middle-aged and turned a tiny Fae girl into a woman.
+- A slender face in fixed wording (lean cheeks, defined cheekbones, narrow jaw, small chin) unless the text says otherwise. Nano defaults to round, full cheeks.
+- The exact colour of every garment and its trim. Unnamed clothing drifts to brown or gray.
+- A specific camera angle and lens, and a key light placed by clock position with hard shadows, crushed blacks, small bright highlights and the sentence "The lighting is never flat and shadows are never absent".
+- Vivid, named jewel tones and the dense detail where light falls.
+
+4K output and a high thinking level made no visible difference at cover size.
+
 ## Prompt writing
 
 - The image model sees only the prompt, never the book. The prompt must state every supported visual fact, and it must say what is on the cover rather than list exclusions.

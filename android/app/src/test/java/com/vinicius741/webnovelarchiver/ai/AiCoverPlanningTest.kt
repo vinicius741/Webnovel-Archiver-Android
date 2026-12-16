@@ -35,6 +35,27 @@ class AiCoverPlanningTest {
     }
 
     @Test
+    fun `a prompt saved with the retired Cel anime paragraph opens as Cinematic anime`() {
+        val scene = "Letter the title \"Netherwitch\".\n\nA figure against the clouds."
+        val cel =
+            "Cover style (Cel anime). Draw vibrant anime with crisp tapered outlines, bold flat colors, two-tone cel shadows " +
+                "and precise graphic highlights. Use this rendering style throughout, overriding conflicting medium instructions."
+        val saved = "$cel\n\n$scene"
+        assertEquals(CoverStyle.CINEMATIC_ANIME, CoverStyle.fromPrompt(saved))
+        assertEquals(scene, CoverStyle.sceneText(saved))
+        assertEquals(CoverStyle.CINEMATIC_ANIME.applyTo(scene), CoverStyle.CINEMATIC_ANIME.applyTo(saved))
+    }
+
+    @Test
+    fun `writer is asked for the details Nano Banana leaves flat`() {
+        val prompt = AiCoverPlanning.buildPromptMessages(storyWithChapters(1), emptyList()).first().content
+        assertTrue(prompt.contains("number of years"))
+        assertTrue(prompt.contains("narrow V-shaped jawline"))
+        assertTrue(prompt.contains("The lighting is never flat\nand shadows are never absent."))
+        assertTrue(prompt.contains("\"Lighting and color:\""))
+    }
+
+    @Test
     fun `system prompt uses real newlines in evidence guidance`() {
         val prompt = AiCoverPlanning.buildPromptMessages(storyWithChapters(1), emptyList()).first().content
         assertFalse(prompt.contains("\\n"))

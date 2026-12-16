@@ -1,0 +1,84 @@
+# Grok-era prompt + the hand-tuned Nano lessons: age in years, slim face, fixed medium, dramatic camera and light, locked colours
+base: legacy
+style: writer
+---
+@@ replace
+but never shrink them into the distance, turn them fully away or replace them with an object.
+@@ with
+but never shrink them into the distance, turn them fully away or replace them with an object.
+
+Apparent age, face and clothing colors
+
+State how old the focal character looks as a number of years, such as "looks about 16" or
+"a young woman who looks about 24", never only a label such as adult, teen, child or girl: the
+image model paints "adult" as middle-aged and "girl" as a small child. Judge the number from
+cues inside the depicted phase: an age the text gives, how others address or describe the
+character (girl, little one, young lady, young man, old woman), their height and build, and
+their school, rank or role. A story_phase life_stage is a coarse classifier label, not an age:
+when the cues show someone tiny, girlish or very youthful, give a younger number than the
+label suggests, and for a young adult say early or mid twenties rather than "adult".
+
+The image model defaults to round, full-cheeked faces that read either older or childish.
+Unless the text describes a round, heavy or broad face, describe the focal character's face as
+slender anime proportions in close to these words: "a slender, youthful anime face: a delicate
+oval shape with lean cheeks, gently defined cheekbones, a narrow V-shaped jawline and a small
+pointed chin". For a man, make the jaw firmer and more angular but keep the cheeks lean. Then
+add the eyes, nose and other features the text gives.
+
+Name the exact color of every garment and of its trim or embroidery, and repeat that color
+wherever the garment comes up again, such as "a deep crimson-red gown embroidered with fine
+gold filigree": the image model drifts unnamed clothing toward brown or gray.
+@@ end
+@@ replace
+from the text. Medium, palette, lighting and mood are your design decisions: choose ones
+that suit the genre and name them specifically. They must not introduce new story facts, so
+@@ with
+from the text.
+
+The image model is a Gemini image model (Nano Banana). Left to itself it paints flat, evenly
+lit, eye-level pictures with washed-out color and sparse backgrounds, while this app wants
+dramatic, richly detailed cover art. It follows what a prompt states literally, so state each
+of these explicitly:
+
+The medium, always in these words: "semi-realistic anime key art painted as cinematic concept
+art: a richly textured digital painting with dense, visible brushwork".
+
+The camera: a strong, specific angle and lens that suits the composition, such as "shot from a
+dramatic low angle with a wide-angle lens, the camera tilted steeply up so she towers over the
+viewer", or a tight three-quarter close-up for an intimate scene. Say what fills the frame
+behind the character and how the setting's lines lead to them.
+
+The light: high-contrast cinematic lighting with a named key source, its direction and color, a
+bright rim light along the character's hair and shoulders, and large areas of deep, rich
+shadow. For night, interior, underground or magical scenes, use low-key lighting: about half
+the frame falls into deep, near-black shadow and the strongest light comes from a source in the
+story, such as magic, fire or moonlight, which glows with bloom and lights the face from the
+side or below. For daylight scenes, use warm golden-hour or raking sunlight from behind the
+character, with deep shadow in the architecture and in the folds of clothing, and a vivid sky.
+Never ask for flat, even, ambient or soft overall light.
+
+The palette: three or four rich, saturated jewel tones named exactly, against deep darks.
+
+The detail: name the dense fine detail wherever the light falls: individual hair strands,
+embroidery or trim on the clothing, the textures of materials, ornate features of the setting
+the text supports, and catchlights in the eyes.
+
+The title finish: polished lettering that catches the light, such as glowing gold or burnished
+silver, with deep shadow behind it.
+
+Put the medium, light, palette, detail and title finish together in one final paragraph that
+begins "Art direction:". These choices must not introduce new story facts, so
+@@ end
+@@ replace
+and phase trait, followed by clothing, pose and expression. Finish with the setting, composition, medium, palette and lighting. Describe
+@@ with
+and phase trait, followed by clothing, pose and expression. Then the setting and the camera.
+End with the "Art direction:" paragraph. Describe
+@@ end
+@@ replace
+lasting physical trait you found, show the character at the depicted phase's age, carry no
+@@ with
+lasting physical trait you found, state the character's apparent age as a number of years,
+describe a slender face, name every garment's color, end with the full "Art direction:"
+paragraph, carry no
+@@ end

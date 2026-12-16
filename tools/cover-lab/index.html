@@ -1,0 +1,187 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Cover Lab</title>
+<style>
+:root{--bg:#121316;--panel:#1b1d22;--line:#2c3038;--text:#e6e7ea;--dim:#8d939d;--accent:#7aa2ff;--bad:#e06c75;--star:#e5c07b}
+*{box-sizing:border-box}
+body{margin:0;font:14px/1.5 system-ui,-apple-system,sans-serif;background:var(--bg);color:var(--text)}
+.wrap{max-width:1200px;margin:0 auto;padding:20px}
+.bar{display:flex;gap:12px;align-items:center;flex-wrap:wrap;background:var(--panel);border:1px solid var(--line);border-radius:12px;padding:14px}
+select,button{font:inherit;color:var(--text);background:#262930;border:1px solid var(--line);border-radius:8px;padding:8px 12px}
+select{min-width:320px}
+button.go{background:var(--accent);border-color:var(--accent);color:#0b1020;font-weight:600;cursor:pointer}
+button.go:disabled{opacity:.5}
+.recipes{display:flex;gap:8px;flex-wrap:wrap;margin-top:12px}
+.recipes label{display:flex;gap:6px;align-items:center;background:var(--panel);border:1px solid var(--line);border-radius:20px;padding:5px 12px;cursor:pointer}
+.recipes label:has(input:checked){border-color:var(--accent)}
+.dim{color:var(--dim);font-size:12px}
+.round{margin-top:22px}
+.round h3{font-size:13px;font-weight:500;color:var(--dim);margin:0 0 8px}
+.tiles{display:flex;gap:14px;flex-wrap:wrap;padding-bottom:6px}
+.tile{flex:none;width:230px}
+.tile img,.tile .ph{width:230px;height:345px;border-radius:8px;object-fit:cover;background:#000;display:block}
+.tile img{cursor:zoom-in}
+.tile .ph{display:flex;align-items:center;justify-content:center;text-align:center;padding:12px;color:var(--dim);background:var(--panel);font-size:12px}
+.tile .ph.err{color:var(--bad)}
+.tile .name{font-weight:600;margin-top:6px}
+.stars span{cursor:pointer;color:#4a4d55;font-size:17px}
+.stars span.on{color:var(--star)}
+.current img{width:230px;height:345px;object-fit:cover;border-radius:8px;opacity:.85}
+.grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(140px,1fr));gap:16px;margin-top:16px}
+.card{cursor:pointer}
+.card img,.card .noimg{width:100%;aspect-ratio:2/3;object-fit:cover;border-radius:8px;background:var(--panel);display:block;border:2px solid transparent}
+.card:hover img{border-color:var(--accent)}
+.card .noimg{display:flex;align-items:center;justify-content:center;color:var(--dim);font-size:12px;padding:8px;text-align:center}
+.card .t{font-size:12px;margin-top:5px;line-height:1.3;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}
+.card .b{font-size:11px;color:var(--accent)}
+input.search{font:inherit;color:var(--text);background:#262930;border:1px solid var(--line);border-radius:8px;padding:8px 12px;min-width:320px}
+h2{margin:0;font-size:17px}
+#lb{position:fixed;inset:0;background:rgba(0,0,0,.92);display:none;grid-template-columns:1fr 400px;z-index:9}
+#lb.on{display:grid}
+#lb .pic{display:flex;align-items:center;justify-content:center;padding:16px}
+#lb .pic img{max-width:100%;max-height:calc(100vh - 32px);border-radius:8px}
+#lb .side{background:var(--panel);padding:16px;overflow:auto}
+#lb pre{white-space:pre-wrap;font-size:12px;background:#262930;padding:10px;border-radius:8px}
+</style>
+</head>
+<body>
+<div class="wrap" id="pick">
+  <div class="bar">
+    <h2>Pick a novel</h2>
+    <input class="search" id="search" placeholder="Search by title…">
+    <div class="recipes" id="filter" style="margin:0">
+      <label><input type="radio" name="f" value="tested" checked>Tested</label>
+      <label><input type="radio" name="f" value="untested">Not tested yet</label>
+      <label><input type="radio" name="f" value="all">All</label>
+    </div>
+    <span class="dim" id="budget1" style="margin-left:auto"></span>
+  </div>
+  <div class="grid" id="grid"></div>
+</div>
+<div class="wrap" id="novelView" style="display:none">
+  <div class="bar">
+    <button id="back">← All novels</button>
+    <h2 id="novelTitle"></h2>
+    <button class="go" id="go">Generate</button>
+    <span class="dim" id="status"></span>
+    <span class="dim" id="budget" style="margin-left:auto"></span>
+  </div>
+  <div class="recipes" id="recipes"></div>
+  <div id="results"></div>
+</div>
+<div id="lb"><div class="pic"><img id="lbImg"></div><div class="side" id="lbSide"></div></div>
+<script>
+const $ = s => document.querySelector(s);
+const esc = s => String(s ?? '').replace(/[&<>"]/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
+const api = async (p, body) => { const r = await fetch(p, body === undefined ? {} : {method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify(body)}); const j = await r.json(); if (!r.ok) throw new Error(j.error || r.status); return j; };
+let library = [], recipes = [], runs = [], prompts = {}, jobs = [], sig = '';
+
+async function load() {
+  [library, recipes] = await Promise.all([api('/api/library'), api('/api/recipes')]);
+  const saved = JSON.parse(localStorage.recipes || 'null');
+  $('#recipes').innerHTML = recipes.map(r => `<label title="${esc(r.detail)}"><input type="checkbox" value="${r.id}" ${(saved ? saved.includes(r.id) : r.default) ? 'checked' : ''}>${esc(r.name)}</label>`).join('');
+  $('#recipes').onchange = () => localStorage.recipes = JSON.stringify(checked());
+  $('#search').oninput = renderGrid;
+  const savedFilter = localStorage.filter;
+  if (savedFilter) document.querySelector(`#filter input[value="${savedFilter}"]`).checked = true;
+  $('#filter').onchange = () => { localStorage.filter = document.querySelector('#filter input:checked').value; renderGrid(); };
+  window.onhashchange = route;
+  route();
+  await refresh(true);
+  setInterval(refresh, 3000);
+}
+let sid = null;
+function route() {
+  const m = location.hash.match(/^#\/novel\/(.+)$/);
+  sid = m ? decodeURIComponent(m[1]) : null;
+  $('#pick').style.display = sid ? 'none' : '';
+  $('#novelView').style.display = sid ? '' : 'none';
+  if (sid) { $('#novelTitle').textContent = library.find(n => n.id === sid)?.title || sid; render(); window.scrollTo(0, 0); }
+  else renderGrid();
+}
+function renderGrid() {
+  const q = $('#search').value.toLowerCase();
+  const counts = {};
+  for (const r of runs) if (r.recipe && r.image) counts[r.storyId] = (counts[r.storyId] || 0) + 1;
+  const f = document.querySelector('#filter input:checked').value;
+  const list = library.filter(n => n.downloaded > 0 && (!q || n.title.toLowerCase().includes(q))
+      && (f === 'all' || (f === 'tested') === !!counts[n.id]))
+    .sort((a, b) => (counts[b.id] || 0) - (counts[a.id] || 0) || a.title.localeCompare(b.title));
+  $('#grid').innerHTML = (list.length ? '' : `<p class="dim">${f === 'tested' ? 'Nothing tested yet. Switch to “Not tested yet” and pick a novel.' : 'No novels match.'}</p>`) + list.map(n => `<div class="card" data-id="${n.id}">
+    ${n.cover ? `<img loading="lazy" src="/cover/${n.id}">` : `<div class="noimg">${esc(n.title)}</div>`}
+    <div class="t">${esc(n.title)}</div>${counts[n.id] ? `<div class="b">${counts[n.id]} test covers</div>` : ''}</div>`).join('');
+  document.querySelectorAll('.card').forEach(c => c.onclick = () => location.hash = '#/novel/' + encodeURIComponent(c.dataset.id));
+}
+$('#back').onclick = () => location.hash = '';
+const checked = () => [...document.querySelectorAll('#recipes input:checked')].map(i => i.value);
+
+$('#go').onclick = async () => {
+  const ids = checked(); if (!ids.length) return;
+  $('#go').disabled = true;
+  try { await api('/api/generate', {storyId: sid, recipes: ids}); } catch (e) { alert(e.message); }
+  setTimeout(() => $('#go').disabled = false, 800);
+  refresh(true);
+};
+
+async function refresh(force) {
+  jobs = await api('/api/jobs');
+  const active = jobs.filter(j => j.status === 'queued' || j.status === 'running');
+  const failed = jobs.filter(j => j.status === 'failed' && j.kind !== 'paint');
+  $('#status').innerHTML = active.length ? `Working… ${active.length} step(s) left` : failed.length ? `<span style="color:var(--bad)">${esc(failed[0].error).slice(0,160)}</span>` : '';
+  const s = jobs.map(j => j.id + j.status).join();
+  if (!force && s === sig) return;
+  sig = s;
+  const [r, p] = await Promise.all([api('/api/runs'), api('/api/prompts')]);
+  runs = r; prompts = Object.fromEntries(p.map(x => [x.id, x]));
+  if (!library.length || active.length === 0) library = await api('/api/library');
+  render();
+  api('/api/key').then(k => { const t = k.limit != null ? `$${(+k.limit_remaining).toFixed(2)} left of $${k.limit}` : ''; $('#budget').textContent = t; $('#budget1').textContent = t; }).catch(() => {});
+}
+
+function render() {
+  if (!sid) return renderGrid();
+  const novel = library.find(n => n.id === sid);
+  const mine = runs.filter(r => r.storyId === sid && r.recipe);
+  const pendingPrompts = Object.values(prompts).filter(p => p.storyId === sid);
+  const rounds = {};
+  for (const r of mine) (rounds[r.batch] ||= []).push(r);
+  const order = Object.fromEntries(recipes.map((r, i) => [r.id, i]));
+  const name = id => recipes.find(r => r.id === id)?.name || id;
+  const writing = jobs.some(j => j.kind !== 'paint' && j.status !== 'done' && j.status !== 'failed');
+  const current = novel?.cover ? `<div class="tile current"><img src="/cover/${sid}"><div class="name">Current cover</div><div class="dim">${novel.aiCover ? 'AI cover in your library' : 'source cover'}</div></div>` : '';
+  const html = Object.entries(rounds).sort((a, b) => b[0].localeCompare(a[0])).map(([round, rs]) => `<div class="round"><h3>Round ${esc(round)}</h3><div class="tiles">${current}${
+    rs.sort((a, b) => (order[a.recipe] ?? 99) - (order[b.recipe] ?? 99) || a.createdAt - b.createdAt).map(r => `<div class="tile">
+      ${r.image ? `<img src="/img/${r.image}" data-id="${r.id}">` : `<div class="ph ${r.error ? 'err' : ''}">${esc(r.error || 'painting…')}</div>`}
+      <div class="name">${esc(r.label || name(r.recipe))}</div>
+      ${r.image ? `<div class="stars" data-id="${r.id}">${[1,2,3,4,5].map(i => `<span data-v="${i}" class="${(r.rating||0) >= i ? 'on' : ''}">★</span>`).join('')}</div>` : ''}
+    </div>`).join('')}</div></div>`).join('');
+  $('#results').innerHTML = (writing ? '<p class="dim">Writing prompts… images appear here as they finish (about 1 minute).</p>' : '') +
+    (html || `<div class="round"><div class="tiles">${current}</div><p class="dim">No test covers yet. Pick the pipelines above and press Generate. The first run on a novel also scans its chapters (~20 s).</p></div>`);
+  document.querySelectorAll('.tile img[data-id]').forEach(i => i.onclick = () => open(i.dataset.id));
+  document.querySelectorAll('.stars span').forEach(s => s.onclick = () => rate(s.parentElement.dataset.id, +s.dataset.v));
+}
+
+async function rate(id, v) {
+  const rec = await api('/api/rate', {id, rating: v});
+  runs[runs.findIndex(r => r.id === id)] = rec; render();
+  if ($('#lb').classList.contains('on')) open(id);
+}
+function open(id) {
+  const r = runs.find(x => x.id === id), p = prompts[r.promptId], rec = recipes.find(x => x.id === r.recipe);
+  $('#lbImg').src = `/img/${r.image}`;
+  $('#lbSide').innerHTML = `<button onclick="document.getElementById('lb').classList.remove('on')">Close</button>
+    <h3>${esc(r.label || rec?.name)}</h3><p class="dim">${esc(r.label ? "" : rec?.detail)}<br>${r.dimensions?.join('×') || ''} · ${r.seconds}s${r.usage?.cost != null ? ' · $' + (+r.usage.cost).toFixed(3) : ''}</p>
+    <div class="stars">${[1,2,3,4,5].map(i => `<span data-v="${i}" class="${(r.rating||0) >= i ? 'on' : ''}">★</span>`).join('')}</div>
+    <p class="dim">Prompt sent to the image model (${(p?.prompt || '').split(/\s+/).length} words):</p><pre>${esc(r.prompt || p?.prompt || '')}</pre>`;
+  $('#lbSide').querySelectorAll('.stars span').forEach(s => s.onclick = () => rate(id, +s.dataset.v));
+  $('#lb').classList.add('on');
+}
+$('#lb').onclick = e => { if (e.target.id === 'lb' || e.target.classList.contains('pic')) $('#lb').classList.remove('on'); };
+document.onkeydown = e => { if (e.key === 'Escape') $('#lb').classList.remove('on'); };
+load();
+</script>
+</body>
+</html>
