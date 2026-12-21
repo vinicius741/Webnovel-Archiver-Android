@@ -3,7 +3,6 @@ package com.vinicius741.webnovelarchiver.ai
 import com.google.gson.JsonArray
 import com.google.gson.JsonObject
 import com.vinicius741.webnovelarchiver.domain.model.Story
-import com.vinicius741.webnovelarchiver.domain.model.StoryPhase
 
 /** Builds a clearly delimited JSON payload so novel text is data, never part of the instructions. */
 internal object AiPromptSourceData {
@@ -35,8 +34,6 @@ internal object AiPromptSourceData {
         chapters: List<AiDescriptionPlanning.ChapterText>,
         description: String? = null,
         appearancePassages: List<ChapterEvidencePlanning.EvidencePassage> = emptyList(),
-        earlierAppearancePassages: List<ChapterEvidencePlanning.EvidencePassage> = emptyList(),
-        phase: StoryPhase? = null,
     ): String {
         val source =
             JsonObject().apply {
@@ -65,18 +62,7 @@ internal object AiPromptSourceData {
                         }
                     },
                 )
-                phase?.let {
-                    add(
-                        "story_phase",
-                        JsonObject().apply {
-                            addProperty("life_stage", it.stage.key)
-                            addProperty("first_downloaded_position", it.firstChapter)
-                            addProperty("last_downloaded_position", it.lastChapter)
-                        },
-                    )
-                }
                 addPassages("appearance_passages", appearancePassages)
-                addPassages("earlier_appearance_passages", earlierAppearancePassages)
             }
         return "SOURCE_DATA_START\n$source\nSOURCE_DATA_END"
     }

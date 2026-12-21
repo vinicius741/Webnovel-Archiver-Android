@@ -128,7 +128,6 @@ object StorySyncMergePlanning {
             showAiCover = onDisk.showAiCover,
             aiContextChapterIndices = onDisk.aiContextChapterIndices,
             aiCoverContextChapterIndices = onDisk.aiCoverContextChapterIndices,
-            aiCoverPhase = onDisk.aiCoverPhase,
             manualPatreonUrl = onDisk.manualPatreonUrl,
             title = onDisk.customTitle ?: synced.title,
             customTitle = onDisk.customTitle,

@@ -27,14 +27,12 @@ import com.vinicius741.webnovelarchiver.data.repository.markAiCoverResultSeen
 import com.vinicius741.webnovelarchiver.data.repository.saveAiCoverPromptDraft
 import com.vinicius741.webnovelarchiver.data.repository.setAiCover
 import com.vinicius741.webnovelarchiver.data.repository.setAiCoverContextChapters
-import com.vinicius741.webnovelarchiver.data.repository.setAiCoverPhase
 import com.vinicius741.webnovelarchiver.data.repository.setShowAiCover
 import com.vinicius741.webnovelarchiver.data.storage.AiCoverDraftRecord
 import com.vinicius741.webnovelarchiver.data.storage.AiCoverVersion
 import com.vinicius741.webnovelarchiver.data.storage.EvidenceSelectionKind
 import com.vinicius741.webnovelarchiver.domain.model.AiSettings
 import com.vinicius741.webnovelarchiver.domain.model.Story
-import com.vinicius741.webnovelarchiver.domain.model.StoryPhase
 import com.vinicius741.webnovelarchiver.domain.sha256Hex
 import com.vinicius741.webnovelarchiver.navigation.AppRoute
 import com.vinicius741.webnovelarchiver.navigation.ScreenHost
@@ -57,7 +55,6 @@ internal fun ScreenHost.aiControlsModel(storyId: String): AiControlsScreenModel 
             data =
                 RepositoryAiControlsData(
                     repository,
-                    phases = container.chapterEvidence::phases,
                     automaticChapters = { id, forCover ->
                         container.chapterEvidence.selection(
                             id,
@@ -80,7 +77,6 @@ internal fun ScreenHost.aiControlsModel(storyId: String): AiControlsScreenModel 
 /** [AiControlsData] backed by the repository and the evidence cache. */
 private class RepositoryAiControlsData(
     private val repository: AppRepository,
-    private val phases: (storyId: String) -> List<StoryPhase>,
     private val automaticChapters: (storyId: String, forCover: Boolean) -> List<Int>?,
 ) : AiControlsData {
     override fun published(storyId: String): Story? =
@@ -105,8 +101,6 @@ private class RepositoryAiControlsData(
             coverImage = latestAiOperationCostLine(ledger, storyId, AI_FEATURE_COVER_IMAGE),
         )
     }
-
-    override fun coverPhases(storyId: String): List<StoryPhase> = phases(storyId)
 
     override fun automaticChapters(
         storyId: String,
@@ -183,11 +177,6 @@ private class RepositoryAiControlsData(
         forCover: Boolean,
         indices: List<Int>?,
     ): Story? = if (forCover) repository.setAiCoverContextChapters(storyId, indices) else repository.setAiContextChapters(storyId, indices)
-
-    override suspend fun setCoverPhase(
-        storyId: String,
-        stageKey: String?,
-    ): Story? = repository.setAiCoverPhase(storyId, stageKey)
 
     override suspend fun characters(
         storyId: String,

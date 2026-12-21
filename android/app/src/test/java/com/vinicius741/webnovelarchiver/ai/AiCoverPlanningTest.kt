@@ -163,33 +163,13 @@ class AiCoverPlanningTest {
     }
 
     @Test
-    fun `a phase scoped prompt names the phase and keeps earlier passages apart and smaller`() {
-        val phase =
-            com.vinicius741.webnovelarchiver.domain.model.StoryPhase(
-                com.vinicius741.webnovelarchiver.domain.model.LifeStage.ADULT,
-                24,
-                300,
-                277,
-            )
-        val inPhase = ChapterEvidencePlanning.EvidencePassage(80, 0, "A tall woman now, copper hair cropped short.", 0.9)
-        val earlier = (1..4).map { ChapterEvidencePlanning.EvidencePassage(it, 0, "Child $it ".padEnd(1_500, 'x'), 0.9) }
-        val messages =
-            AiCoverPlanning.buildPromptMessages(
-                storyWithChapters(1),
-                emptyList(),
-                listOf(inPhase),
-                earlierPassages = earlier,
-                phase = phase,
-            )
-        val user = messages[1].content
-        assertTrue(
-            user.contains("\"story_phase\":{\"life_stage\":\"adult\",\"first_downloaded_position\":24,\"last_downloaded_position\":300}"),
-        )
-        assertTrue(user.contains("\"appearance_passages\":[{\"downloaded_position\":80,"))
-        // 4k of the 12k budget is kept for earlier passages: two 1.5k passages fit, a third would not.
-        assertEquals(2, Regex("Child \\d").findAll(user).count())
-        assertTrue(messages[0].content.contains("earlier_appearance_passages for lasting traits only"))
-        assertFalse(AiCoverPlanning.buildPromptMessages(storyWithChapters(1), emptyList())[1].content.contains("story_phase"))
+    fun `the prompt carries no story phase and keeps introduced looks as lasting traits`() {
+        val messages = AiCoverPlanning.buildPromptMessages(storyWithChapters(1), emptyList())
+        assertFalse(messages[1].content.contains("story_phase"))
+        assertFalse(messages[0].content.contains("story_phase"))
+        assertFalse(messages[0].content.contains("earlier_appearance_passages"))
+        val system = messages[0].content.replace('\n', ' ')
+        assertTrue(system.contains("hair color and style, skin tone and markings, scars, build, height, species"))
     }
 
     @Test
@@ -203,7 +183,7 @@ class AiCoverPlanningTest {
         )
         assertFalse(AiCoverPlanning.buildPromptMessages(storyWithChapters(1), emptyList())[1].content.contains("appearance_passages"))
         val system = AiCoverPlanning.buildPromptMessages(storyWithChapters(1), emptyList())[0].content
-        assertTrue(system.contains("One clear statement\nis therefore enough evidence for a lasting trait"))
+        assertTrue(system.replace('\n', ' ').contains("One clear statement is therefore enough evidence for a lasting trait"))
         assertTrue(system.contains("include every\nlasting physical trait you found"))
     }
 

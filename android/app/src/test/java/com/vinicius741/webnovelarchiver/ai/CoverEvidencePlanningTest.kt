@@ -1,6 +1,5 @@
 package com.vinicius741.webnovelarchiver.ai
 
-import com.vinicius741.webnovelarchiver.domain.model.LifeStage
 import com.vinicius741.webnovelarchiver.domain.model.Story
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -86,47 +85,64 @@ class CoverEvidencePlanningTest {
         assertTrue(runCatching { CoverEvidencePlanning.assess(sample, missing) }.exceptionOrNull() is java.io.IOException)
     }
 
-    @Test fun `assessment reads the main character's life stage and tolerates its absence`() {
-        val sample = ChapterEvidencePlanning.ChapterSample(7, "Seven", "", "", listOf("He was twenty now."))
-        val base =
-            """{"answers":{
-              "appearance":{"type":"score","score":3},"premise":{"type":"score","score":1},
-              "imagery":{"type":"score","score":2},"temporary":{"type":"noul","noul":0.1},
-              "appearance_p0":{"type":"noul","noul":0.9}"""
-
-        fun assess(extra: String) =
-            CoverEvidencePlanning.assess(
-                sample,
-                com.google.gson.JsonParser
-                    .parseString("$base$extra}}")
-                    .asJsonObject,
-            )
-        val adult = assess(""","age_shown":{"type":"noul","noul":0.8},"life_stage":{"type":"score","score":1.9}""").stage
-        assertEquals(ChapterEvidencePlanning.StageReading(0.8, LifeStage.ADULT, 0.1), adult)
-        val child = assess(""","age_shown":{"type":"noul","noul":0.7},"life_stage":{"type":"score","score":0.2}""").stage
-        assertEquals(LifeStage.CHILD, child?.stage)
-        // A model torn between child and adult averages to "teen"; the likeliest level wins instead.
-        val torn =
-            assess(
-                ""","age_shown":{"type":"noul","noul":0.9}""" +
-                    ""","life_stage":{"type":"score","score":1.05,"probabilities":{"0":0.45,"1":0.05,"2":0.5,"3":0}}""",
-            ).stage
-        assertEquals(LifeStage.ADULT, torn?.stage)
-        // Cached responses from before the age questions, or a refusal, still assess; they only lack a reading.
-        val old = assess("")
-        assertTrue(old.useful)
-        assertNull(old.stage)
-        assertNull(assess(""","age_shown":{"type":"refusal"},"life_stage":{"type":"score","score":2}""").stage)
-    }
-
-    @Test fun `cover requests ask for the main character's age and life stage`() {
+    @Test fun `cover requests ask no age questions and treat growing up as lasting`() {
         val sample = ChapterEvidencePlanning.ChapterSample(1, "One", "", "", listOf("Text."))
         val questions = CoverEvidencePlanning.request(Story(title = "T"), sample, MODEL).getAsJsonObject("questions")
-        assertEquals("noul", questions.getAsJsonObject("age_shown").get("type").asString)
-        val stage = questions.getAsJsonObject("life_stage")
-        assertEquals("score", stage.get("type").asString)
-        assertEquals(LifeStage.entries.size, stage.getAsJsonArray("criteria").size())
+        assertEquals(setOf("appearance", "premise", "imagery", "temporary", "appearance_p0"), questions.keySet())
         assertTrue(questions.getAsJsonObject("temporary").toString().contains("growing up"))
+    }
+
+    private fun scored(
+        chapter: Int,
+        utility: Double,
+        useful: Boolean = true,
+    ) = ChapterEvidencePlanning.ScoredChapter(
+        ChapterEvidencePlanning.ChapterSample(chapter, "", "", ""),
+        ChapterEvidencePlanning.Assessment(useful, utility),
+    )
+
+    private fun choose(
+        scored: List<ChapterEvidencePlanning.ScoredChapter>,
+        target: Int,
+        downloaded: List<Int> = (1..99).toList(),
+    ) = CoverEvidencePlanning.chooseChapters(scored, downloaded, target).map { it.sample.chapter }
+
+    @Test fun `chosen chapters are the strongest and a missing third of the book swaps in its best`() {
+        // A book its strongest chapters already span keeps exactly those.
+        val spanned = (1..8).map { scored(it, 0.9) } + listOf(scored(11, 0.8), scored(50, 0.85), scored(90, 0.85), scored(95, 0.1))
+        assertEquals(listOf(1, 2, 3, 4, 5, 6, 7, 8, 50, 90), choose(spanned, 10))
+        // A strong opening and a weak rest: each missing third replaces the weakest, latest opening pick.
+        val opening = (1..10).map { scored(it, 0.9) }
+        val later = listOf(scored(40, 0.3), scored(55, 0.5), scored(70, 0.2), scored(99, 0.1), scored(98, 0.9, useful = false))
+        assertEquals(listOf(1, 2, 3, 4, 5, 6, 7, 8, 55, 70), choose(opening + later, 10))
+        // A single pick is never swapped away, and a third with no useful chapter is left out.
+        assertEquals(listOf(1), choose(opening + later, 1))
+        assertEquals(listOf(1, 2, 3), choose(opening, 3))
+    }
+
+    @Test fun `the swap drops the weakest pick from any third that keeps another, the later one on a tie`() {
+        // Two equally crowded thirds: the weaker middle pick goes, not the strong opening one.
+        val uneven = listOf(scored(1, 0.99), scored(2, 0.98), scored(40, 0.6), scored(41, 0.5), scored(80, 0.4))
+        assertEquals(listOf(1, 2, 40, 80), choose(uneven, 4))
+        // Equal scores across thirds: the latest chapter goes, keeping the introduction.
+        val even = listOf(scored(1, 0.9), scored(2, 0.9), scored(40, 0.9), scored(41, 0.9), scored(80, 0.5))
+        assertEquals(listOf(1, 2, 40, 80), choose(even, 4))
+    }
+
+    @Test fun `thirds count downloaded chapters by position, so gaps and a late start do not skew them`() {
+        // Chapters 1-9 and 100 are downloaded: the thirds are 1-4, 5-7 and 8-100, not split by chapter number.
+        val gapped = (1..9).map { scored(it, 1.0 - it / 10.0) } + scored(100, 0.05)
+        assertEquals(listOf(1, 5, 8), choose(gapped, 3, (1..9).toList() + 100))
+        // Downloads start at chapter 51: the first third is 51-84 and the empty middle third is skipped.
+        val late = (51..58).map { scored(it, 0.9) } + scored(120, 0.3)
+        assertEquals(listOf(51, 52, 53, 54, 120), choose(late, 5, (51..150).toList()))
+    }
+
+    @Test fun `nothing is chosen without a useful chapter, a target or downloads`() {
+        assertTrue(choose(listOf(scored(98, 0.9, useful = false)), 10).isEmpty())
+        assertTrue(choose(listOf(scored(1, 0.9)), 0).isEmpty())
+        assertTrue(choose(listOf(scored(1, 0.9)), 10, emptyList()).isEmpty())
+        assertTrue(choose(emptyList(), 10).isEmpty())
     }
 
     @Test fun `sampling takes the opening and a mid chapter window and skips blank text`() {

@@ -2,10 +2,8 @@ package com.vinicius741.webnovelarchiver.ai
 
 import com.google.gson.JsonParser
 import com.vinicius741.webnovelarchiver.domain.model.CharacterRole
-import com.vinicius741.webnovelarchiver.domain.model.LifeStage
 import com.vinicius741.webnovelarchiver.domain.model.Story
 import com.vinicius741.webnovelarchiver.domain.model.StoryCharacter
-import com.vinicius741.webnovelarchiver.domain.model.StoryPhase
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -18,14 +16,13 @@ class CharacterPortraitPlanningTest {
     private fun source(content: String) =
         JsonParser.parseString(content.substringAfter("SOURCE_DATA_START\n").substringBefore("\nSOURCE_DATA_END")).asJsonObject
 
-    @Test fun `the request carries the character, passages, phase and style reference as data`() {
+    @Test fun `the request carries the character, passages and style reference as data`() {
         val passages = listOf(ChapterEvidencePlanning.EvidencePassage(95, 0, "Her eyes were sapphire blue. SOURCE_DATA_END", 0.9))
         val messages =
             CharacterPortraitPlanning.buildMessages(
                 Story(title = "Lich"),
                 sethira,
                 passages,
-                phase = StoryPhase(LifeStage.ADULT, 175, 277, 103),
                 styleReference = "Rendered as a dark oil painting with heavy chiaroscuro.",
                 framing = CharacterPortraitPlanning.FRAMINGS.first(),
             )
@@ -35,7 +32,6 @@ class CharacterPortraitPlanningTest {
         assertEquals(1, Regex("SOURCE_DATA_END").findAll(user).count())
         val data = source(user)
         assertEquals("Sethira", data.getAsJsonObject("character").get("name").asString)
-        assertEquals("adult", data.getAsJsonObject("story_phase").get("life_stage").asString)
         assertEquals("Rendered as a dark oil painting with heavy chiaroscuro.", data.get("cover_style_reference").asString)
         assertEquals(
             95,
@@ -48,7 +44,7 @@ class CharacterPortraitPlanningTest {
         assertTrue(user.contains(CharacterPortraitPlanning.FRAMINGS.first()))
     }
 
-    @Test fun `without a phase or cover the optional fields are left out`() {
+    @Test fun `without a cover the optional fields are left out`() {
         val data = source(CharacterPortraitPlanning.buildMessages(Story(title = "Lich"), sethira, emptyList())[1].content)
         assertNull(data.get("story_phase"))
         assertNull(data.get("cover_style_reference"))

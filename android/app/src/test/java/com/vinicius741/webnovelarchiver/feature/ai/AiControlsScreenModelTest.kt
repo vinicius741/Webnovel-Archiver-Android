@@ -15,7 +15,6 @@ import com.vinicius741.webnovelarchiver.domain.model.Chapter
 import com.vinicius741.webnovelarchiver.domain.model.CharacterRole
 import com.vinicius741.webnovelarchiver.domain.model.Story
 import com.vinicius741.webnovelarchiver.domain.model.StoryCharacter
-import com.vinicius741.webnovelarchiver.domain.model.StoryPhase
 import com.vinicius741.webnovelarchiver.operations.StoryOperationKind
 import com.vinicius741.webnovelarchiver.operations.StoryOperationState
 import com.vinicius741.webnovelarchiver.operations.StoryOperations
@@ -541,8 +540,6 @@ class AiControlsScreenModelTest {
 
         override fun costs(storyId: String) = AiCostLines()
 
-        override fun coverPhases(storyId: String): List<StoryPhase> = emptyList()
-
         override fun automaticChapters(
             storyId: String,
             forCover: Boolean,
@@ -621,11 +618,6 @@ class AiControlsScreenModelTest {
             storyId: String,
             forCover: Boolean,
             indices: List<Int>?,
-        ): Story? = current
-
-        override suspend fun setCoverPhase(
-            storyId: String,
-            stageKey: String?,
         ): Story? = current
 
         override suspend fun characters(

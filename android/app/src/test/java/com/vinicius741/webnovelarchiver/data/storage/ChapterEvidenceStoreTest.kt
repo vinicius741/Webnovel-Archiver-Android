@@ -1,9 +1,8 @@
 package com.vinicius741.webnovelarchiver.data.storage
 
 import com.google.gson.JsonObject
-import com.vinicius741.webnovelarchiver.domain.model.LifeStage
-import com.vinicius741.webnovelarchiver.domain.model.StoryPhase
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Rule
@@ -29,18 +28,11 @@ class ChapterEvidenceStoreTest {
         assertEquals(value, ChapterEvidenceStore(root).read("hash"))
     }
 
-    @Test fun `cover phases survive recreation and one malformed story entry loses only its own phases`() {
+    @Test fun `the story phase file left by older versions is deleted`() {
         val root = temporary.newFolder()
-        val adult = StoryPhase(LifeStage.ADULT, 24, 300, 277)
-        ChapterEvidenceStore(root).recordPhases("s", listOf(StoryPhase(LifeStage.CHILD, 1, 23, 23), adult))
-        assertEquals(listOf("Child · Ch 1–23", "Adult · Ch 24–300"), ChapterEvidenceStore(root).phases("s").map { it.label })
-        File(root, "cover_phases.json").writeText(
-            """{"broken":"oops","odd":[{"stage":"wizard","first":1,"last":2,"downloaded":2}],""" +
-                """"s":[{"stage":"adult","first":24,"last":300,"downloaded":277}]}""",
-        )
-        val reloaded = ChapterEvidenceStore(root)
-        assertEquals(listOf(adult), reloaded.phases("s"))
-        assertTrue(reloaded.phases("broken").isEmpty() && reloaded.phases("odd").isEmpty())
+        File(root, "cover_phases.json").writeText("""{"s":[{"stage":"adult","first":1,"last":9,"downloaded":9}]}""")
+        ChapterEvidenceStore(root)
+        assertFalse(File(root, "cover_phases.json").exists())
     }
 
     @Test fun `selections survive recreation overwrite per story and tolerate corrupt files`() {
