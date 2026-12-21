@@ -16,9 +16,16 @@ enum class CoverStyle(
             "visible brushwork, crisp clean linework and razor-sharp focus on the protagonist. Use high-contrast " +
             "cinematic lighting with a bright rim light, deep rich shadows and vivid, saturated jewel tones.",
     ),
-    MANGA(
-        "Manga",
-        "Draw a monochrome manga illustration in black ink on white, with varied line weights, deep spot blacks and delicate screentones.",
+    VEILED_LIGHT(
+        "Veiled Light",
+        "Paint an airy digital fantasy character study with the economy of a loose color sketch. A delicate, " +
+            "slightly anime-stylized face with realistic proportions, softly shaded eyelids and translucent warm cheeks " +
+            "is the one resolved area. Let cool lavender skylight fill even the deepest shadows. Group hair and " +
+            "clothing into large, smooth, simple shapes. Let their edges disappear into light. Block the surroundings " +
+            "in pale misty slabs with a few wide, visibly unfinished dry-brush marks. Break a diagonal patch of " +
+            "overexposed sunlight across the figure. Only a few tiny, almost white dabs of reflected light on lashes, " +
+            "wet lips and ornaments cut sharply through the haze. Keep colors muted and milky, eyes naturally " +
+            "reflective.",
     ),
     GRITTY_ANIME(
         "Gritty anime",
@@ -54,6 +61,10 @@ enum class CoverStyle(
                 "Cover style (Cel anime). Draw vibrant anime with crisp tapered outlines, bold flat colors, two-tone cel shadows " +
                     "and precise graphic highlights. Use this rendering style throughout, overriding conflicting medium instructions." to
                     CINEMATIC_ANIME,
+                "Cover style (Manga). Draw a monochrome manga illustration in black ink on white, with varied line weights, " +
+                    "deep spot blacks and delicate screentones. Use this rendering style throughout, " +
+                    "overriding conflicting medium instructions." to
+                    VEILED_LIGHT,
             )
 
         fun fromPrompt(prompt: String): CoverStyle? =

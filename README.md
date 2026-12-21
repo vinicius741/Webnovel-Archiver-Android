@@ -15,7 +15,7 @@ A local-first Android app for downloading, archiving, and reading webnovels offl
 - EPUB export, text cleanup, and full library backup and restore.
 - A shareable diagnostics export for troubleshooting.
 - Patreon early-access chapters through your own account.
-- Optional AI cover art with six previewable styles, synopses, character lists and portraits with your own OpenRouter API key, with cost tracking.
+- Optional AI cover art with six previewable styles including Veiled Light, synopses, character lists and portraits with your own OpenRouter API key, with cost tracking.
 
 ## Install
 
