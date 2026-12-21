@@ -15,6 +15,13 @@ instead of the phone. The app writes the clips into the same chapter packs, so p
 - Keep `SHERPA_VERSION` in `scripts/narration-server/setup.sh` equal to the sherpa-onnx version in
   `android/app/build.gradle`, and keep the PCM conversion equal to `TtsWavWriter` (clamp, x32767, round
   half up). Clips from the phone and the computers must be interchangeable inside one chapter.
+- Setup builds the server's shared library from the pinned source with a C++ compiler. It installs
+  CMake and Ninja in a temporary environment. Re-run `scripts/narration-server/setup.sh --service`
+  on each computer when updating from the stock library. Existing models and tokens stay in place.
+- The server backports the [Kokoro token limit fix](https://github.com/k2-fsa/sherpa-onnx/pull/4396).
+  Both Kokoro paths split after phonemization, before selecting a style row. A 510-row table
+  permits 509 inner tokens per run. The model joins the audio in order for one sentence response.
+  Keep the native boundary test and the `kokoro_over_limit` regression when upgrading the library.
 - One model copy serves several sentences at once (slots). ONNX Runtime's run is thread-safe and
   sherpa-onnx locks the phonemizer, so this matches four copies in speed at half the memory.
 - Use one thread per performance core. On Apple silicon the efficiency cores slow the rest down.

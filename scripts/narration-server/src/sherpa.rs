@@ -137,6 +137,11 @@ impl Tts {
     /// shortening of pauses set to [silence_scale] (1 leaves the model's output untouched). The fast
     /// path loads its front model this way (see `fast.rs`).
     pub fn load_as(kind: Kind, model_dir: &Path, model: &str, threads: usize, silence_scale: f32) -> Result<Tts, String> {
+        // A manual binary upgrade can leave the stock C API in place. Never send
+        // it a sentence that could terminate this worker during tokenization.
+        if version() != "1.12.21-wna1" {
+            return Err("Kokoro requires the token limit fix. Run narration-server/setup.sh --service".to_string());
+        }
         let mut files = vec![model, "voices.bin", "tokens.txt", "espeak-ng-data"];
         if kind == Kind::KokoroV1 {
             files.push(LEXICON_V1);
@@ -244,6 +249,28 @@ mod tests {
 
     fn values(samples: &[f32]) -> Vec<i16> {
         to_pcm16(samples).chunks(2).map(|b| i16::from_le_bytes([b[0], b[1]])).collect()
+    }
+
+    #[test]
+    #[ignore = "requires the installed Kokoro v1 model and patched server library"]
+    fn kokoro_over_limit() {
+        use crate::models::{Kind, VoiceRef};
+        let data = std::path::PathBuf::from(std::env::var_os("NARRATION_DATA").expect("set NARRATION_DATA to the server data directory"));
+        let dir = data.join("models").join(Kind::KokoroV1.name());
+        let fast = crate::fast::Options::detect(&data.join("lib/openvino"), &dir, 1).ok();
+        // This becomes 511 inner IDs with the bundled English frontend. Stock
+        // 1.12.21 exits the process before returning any audio.
+        let long = "the ".repeat(169) + "go";
+        for options in [None].into_iter().chain(fast.as_ref().map(Some)) {
+            let (tts, loaded_fast) = Kind::KokoroV1.load_reporting(&dir, 4, options).unwrap();
+            assert_eq!(loaded_fast, options.is_some());
+            let voice = VoiceRef::Speaker(3);
+            let (rate, pcm) = tts.generate(&long, &voice).unwrap();
+            assert_eq!(rate, 24_000);
+            assert!(pcm.len() > 20 * 2 * rate as usize);
+            let (_, next) = tts.generate("The next sentence still works.", &voice).unwrap();
+            assert!(!next.is_empty());
+        }
     }
 
     #[test]

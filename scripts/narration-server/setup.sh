@@ -70,7 +70,6 @@ SHERPA_VERSION=1.12.21
 OPENVINO_VERSION=2026.4.1
 ONNX_VERSION=1.23.2
 NUMPY_VERSION=2.5.5
-SHERPA_RELEASES="https://github.com/k2-fsa/sherpa-onnx/releases/download/v${SHERPA_VERSION}"
 LABEL=com.webnovelarchiver.narration-server
 UNIT=webnovel-narration.service
 PORT="${NARRATION_PORT:-8790}"
@@ -110,8 +109,8 @@ if [ "$OS" = mac ] && ! xcode-select -p >/dev/null 2>&1; then
   echo "Needs the Xcode command line tools (for the linker). Install them with: xcode-select --install" >&2
   exit 1
 fi
-if [ "$OS" = linux ] && ! command -v cc >/dev/null 2>&1; then
-  echo "Needs a C linker (cc). Install gcc (Fedora: sudo dnf install gcc; Debian/Ubuntu: sudo apt install build-essential)." >&2
+if [ "$OS" = linux ] && ! command -v c++ >/dev/null 2>&1; then
+  echo "Needs a C++ compiler (Fedora: sudo dnf install gcc-c++; Debian/Ubuntu: sudo apt install build-essential)." >&2
   exit 1
 fi
 if ! command -v cargo >/dev/null 2>&1 && [ -x "$HOME/.cargo/bin/cargo" ]; then
@@ -124,23 +123,26 @@ if ! command -v cargo >/dev/null 2>&1; then
 fi
 
 # --- sherpa-onnx shared libraries -------------------------------------------------------------------
-case "$OS-$(uname -m)" in
-  mac-*) ARCHIVE="sherpa-onnx-v${SHERPA_VERSION}-osx-universal2-shared" ;;
-  linux-x86_64) ARCHIVE="sherpa-onnx-v${SHERPA_VERSION}-linux-x64-shared" ;;
-  linux-aarch64 | linux-arm64) ARCHIVE="sherpa-onnx-v${SHERPA_VERSION}-linux-aarch64-shared-cpu" ;;
-  *) echo "No sherpa-onnx build for $(uname -s) $(uname -m)" >&2; exit 1 ;;
-esac
+prepare_python() {
+  uv="$(command -v uv || true)"
+  if [ -z "$uv" ]; then
+    # A private uv, with its cache and its Python, all gone when this script ends.
+    curl -LsSf https://astral.sh/uv/install.sh | env UV_UNMANAGED_INSTALL="$1/uv" sh >/dev/null 2>&1 || return 1
+    uv="$1/uv/uv"
+    export UV_CACHE_DIR="$1/cache" UV_PYTHON_INSTALL_DIR="$1/python"
+  fi
+  "$uv" venv --quiet --python 3.12 "$1/venv" || return 1
+}
+
 mkdir -p "$DATA/models" "$DATA/lib" "$DATA/bin"
+ARCHIVE="sherpa-onnx-$SHERPA_VERSION-wna1-$OS-$(uname -m)"
 if [ "$(cat "$DATA/lib/VERSION" 2>/dev/null)" != "$ARCHIVE" ]; then
-  echo "Downloading sherpa-onnx $SHERPA_VERSION..."
+  echo "Building sherpa-onnx $SHERPA_VERSION with Kokoro token limits..."
   WORK="$(mktemp -d)"
   trap 'rm -rf "${WORK:-}" "${FAST_WORK:-}"' EXIT
-  curl -fL --progress-bar -o "$WORK/sherpa.tar.bz2" "$SHERPA_RELEASES/$ARCHIVE.tar.bz2"
-  tar -xjf "$WORK/sherpa.tar.bz2" -C "$WORK" "$ARCHIVE/lib"
-  rm -rf "$DATA/lib"
-  mkdir -p "$DATA/lib"
-  # Only the C API and ONNX Runtime; the rest of the release is tools and other languages.
-  cp -P "$WORK/$ARCHIVE/lib/"*sherpa-onnx-c-api* "$WORK/$ARCHIVE/lib/"*onnxruntime* "$DATA/lib/"
+  prepare_python "$WORK"
+  "$uv" pip install --quiet --python "$WORK/venv/bin/python" "cmake==3.31.10" "ninja==1.13.2"
+  PATH="$WORK/venv/bin:$PATH" bash "$HERE/build-sherpa.sh" "$SHERPA_VERSION" "$DATA/lib" "$WORK"
   echo "$ARCHIVE" > "$DATA/lib/VERSION"
 fi
 
@@ -188,14 +190,7 @@ fast_path() {
   echo "Setting up Kokoro v1.0's fast path (OpenVINO $OPENVINO_VERSION, about 420 MB)..."
   FAST_WORK="$(mktemp -d)"
   trap 'rm -rf "${WORK:-}" "${FAST_WORK:-}"' EXIT
-  uv="$(command -v uv || true)"
-  if [ -z "$uv" ]; then
-    # A private uv, with its cache and its Python, all gone when this script ends.
-    curl -LsSf https://astral.sh/uv/install.sh | env UV_UNMANAGED_INSTALL="$FAST_WORK/uv" sh >/dev/null 2>&1 || return 1
-    uv="$FAST_WORK/uv/uv"
-    export UV_CACHE_DIR="$FAST_WORK/cache" UV_PYTHON_INSTALL_DIR="$FAST_WORK/python"
-  fi
-  "$uv" venv --quiet --python 3.12 "$FAST_WORK/venv" || return 1
+  prepare_python "$FAST_WORK" || return 1
   "$uv" pip install --quiet --python "$FAST_WORK/venv/bin/python" \
     "openvino==$OPENVINO_VERSION" "onnx==$ONNX_VERSION" "numpy==$NUMPY_VERSION" || return 1
   # Only the C API, the runtime, its CPU plugin, the ONNX reader and the threading library.

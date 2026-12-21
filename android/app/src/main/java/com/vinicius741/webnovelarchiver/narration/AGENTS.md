@@ -19,4 +19,5 @@ Also covers `feature/narration/`, `feature/details/ChapterAudio.kt` and `scripts
 
 - Rust, runs on both owner computers: Bazzite (systemd user unit) and the MacBook (launchd agent). A change must keep both working.
 - No CI runs it. Test with `cargo test` in `scripts/narration-server`; the build needs `SHERPA_ONNX_LIB_DIR`, which `setup.sh` sets.
+- `setup.sh` builds sherpa-onnx from pinned source with the Kokoro token fix in `build-sherpa.sh`. Keep the guard after phonemization on both paths. After a change, run `NARRATION_DATA="$DATA" SHERPA_ONNX_LIB_DIR="$DATA/lib" cargo test kokoro_over_limit -- --ignored` with the installed server data folder as `DATA`.
 - `/v1/status` is polled every 30 s. It must not load a model or keep the computer awake.
