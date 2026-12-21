@@ -45,8 +45,17 @@ cmake -S "$SRC" -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DBUILD_SHARED_LIBS
   -DSHERPA_ONNX_ENABLE_WEBSOCKET=OFF -DSHERPA_ONNX_ENABLE_SPEAKER_DIARIZATION=OFF \
   -DSHERPA_ONNX_BUILD_C_API_EXAMPLES=OFF -DSHERPA_ONNX_USE_PRE_INSTALLED_ONNXRUNTIME_IF_AVAILABLE=OFF
 cmake --build build --target sherpa-onnx-c-api --parallel 4
+copied=" "
 for file in build/_deps/onnxruntime-src/lib/libonnxruntime.* build/lib/libsherpa-onnx-c-api.*; do
   name="$(basename "$file")"
   cp -P "$file" "$DEST/$name.new"
   mv -f "$DEST/$name.new" "$DEST/$name"
+  copied="$copied$name "
+done
+# Remove versioned libraries an earlier install left under other names.
+for file in "$DEST"/libonnxruntime.* "$DEST"/libsherpa-onnx-c-api.*; do
+  case "$copied" in
+    *" $(basename "$file") "*) ;;
+    *) rm -f "$file" ;;
+  esac
 done

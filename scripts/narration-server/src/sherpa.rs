@@ -257,7 +257,14 @@ mod tests {
         use crate::models::{Kind, VoiceRef};
         let data = std::path::PathBuf::from(std::env::var_os("NARRATION_DATA").expect("set NARRATION_DATA to the server data directory"));
         let dir = data.join("models").join(Kind::KokoroV1.name());
-        let fast = crate::fast::Options::detect(&data.join("lib/openvino"), &dir, 1).ok();
+        // When the fast path's model split is installed, the fast path must be tested too: a failed
+        // detection would otherwise pass on the normal path alone.
+        let fast = if dir.join("fast").join("format").exists() {
+            Some(crate::fast::Options::detect(&data.join("lib/openvino"), &dir, 1).expect("the fast path is installed but did not load"))
+        } else {
+            eprintln!("No fast path installed; testing the normal path only");
+            None
+        };
         // This becomes 511 inner IDs with the bundled English frontend. Stock
         // 1.12.21 exits the process before returning any audio.
         let long = "the ".repeat(169) + "go";
