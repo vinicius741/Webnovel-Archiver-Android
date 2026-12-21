@@ -38,18 +38,16 @@ Tested side by side against the old Grok pipeline (DeepSeek writer, Grok Imagine
 - Supported image parameters are sent only when the model's catalog lists them and the value is in the allowed set. Otherwise send the nearest allowed value or omit it. Image models reject unknown values.
 - `AiSettings.coverOneStep` is not read. The prompt box decides the flow: empty runs both stages, filled bills only the image call.
 
-## Evidence and story phases
+## Evidence
 
 - The decision model (Jev) selects passages. It cannot write text. It reads literally and is weak at indirection, so ask direct questions that name the passage path.
 - Scans start with the opening chapters, because characters are usually described when introduced, then spread across the book. The `CoverEvidencePlanning.MIN_SCANNED_CHAPTERS` floor is cheap and buys appearance coverage.
 - Keep each decision request under `CoverEvidencePlanning.MAX_REQUEST_BYTES`. OpenRouter switches Jev to a slower, less accurate long-context mode above about 32,000 bytes. Drop a chapter's tail rather than cross it.
-- `life_stage` judges the body, not the mind: a reborn adult in a baby's body is a child. Flashbacks and dreams do not count. Read it with `DecisionClient.likeliestLevel`, not the expected score, because a model torn between child and adult would read as teen.
 - Growing up, a time skip, an evolution or a kept new body are not temporary.
-- `Story.aiCoverPhase` stores a life-stage key, not a phase position, so a rescan that adds a short phase cannot redirect it.
-- Scope a cover to a phase only when there are two or more phases. One phase can rest on a few readings, so the prompt writer picks the phase itself.
-- Earlier-phase passages come only from the unbroken run of younger phases just before the depicted one, and only for lasting traits (eye color, natural hair color, skin tone, species). A past life's body must never lend its traits.
-- Hand-picked chapters skip the scan, so phases turn off. The picker shows the last scan's picks. Saving them unchanged must keep automatic mode.
-- Keep a saved phase choice visible while no phases are cached, so it never steers a cover unseen.
+- Chosen chapters span the book: each fifth of it gives its strongest useful chapter, then the rest of the target goes to the strongest anywhere (`CoverEvidencePlanning.chooseChapters`). Appearance passages come from the whole scanned book with their chapter positions.
+- The prompt writer decides how old the lead looks from those positions. Looks described at the introduction (hair, build, scars and the rest) are lasting traits unless later text changes them. Apparent age, clothing and gear follow the stretch of the story the cover shows.
+- Do not bring back an automatic life-stage classifier that splits the book into phases. It was removed in 2026-12: Jev's teen and adult readings are noisy, so most novels were split by mistake. The split then dropped the opening chapters, where looks are described. For the rare novel that needs a specific age, the owner picks chapters from that arc by hand.
+- Hand-picked chapters skip the scan. The picker shows the last scan's picks. Saving them unchanged must keep automatic mode.
 - Missing credentials or provider failures stop with a message. Never fall back silently to a different evidence strategy.
 - Thresholds are heuristics. Check cover faithfulness on known novels before claiming a quality gain.
 

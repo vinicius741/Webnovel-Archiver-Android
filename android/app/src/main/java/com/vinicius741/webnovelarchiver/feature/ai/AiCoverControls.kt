@@ -198,7 +198,6 @@ private fun ScreenHost.addAiCoverMakerCard(
     val cardView =
         container.card {
             addAiContextChaptersRow(this, render, forCover = true)
-            addAiCoverPhaseRow(this, render)
             addCoverStylePicker(render, isBusy)
             spacer(Space.MD)
             val field =

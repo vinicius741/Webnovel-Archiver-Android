@@ -225,8 +225,6 @@ class AiCoverArtEngine internal constructor(
                 context.story,
                 selection.chapters,
                 selection.passages,
-                earlierPassages = selection.earlierPassages,
-                phase = selection.phase,
                 style = style,
             )
         val limits = client.textLimitsFor(context.settings, model)

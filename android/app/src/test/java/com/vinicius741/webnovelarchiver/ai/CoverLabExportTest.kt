@@ -123,8 +123,6 @@ class CoverLabExportTest {
                     selection.chapters,
                     selection.passages,
                     design = design,
-                    earlierPassages = selection.earlierPassages,
-                    phase = selection.phase,
                     style = style,
                 )
             systemPrompt = messages.first().content
@@ -148,8 +146,6 @@ class CoverLabExportTest {
             addProperty("exportedAt", System.currentTimeMillis())
             add("chapters", JsonArray().apply { selection.chapters.forEach { add(it.number) } })
             addProperty("appearancePassages", selection.passages.size)
-            addProperty("earlierAppearancePassages", selection.earlierPassages.size)
-            addProperty("phase", selection.phase?.label)
             addProperty("systemPrompt", systemPrompt)
             addProperty("sourceData", sourceData)
             addProperty("titleLayoutPlaceholder", TITLE_LAYOUT)

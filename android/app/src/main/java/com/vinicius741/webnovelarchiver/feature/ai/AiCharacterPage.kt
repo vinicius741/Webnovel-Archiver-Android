@@ -166,7 +166,7 @@ private fun ScreenHost.addNewPortraitCard(
             val usesCoverScan = character.role == CharacterRole.PROTAGONIST && story.aiCoverContextChapterIndices.isNullOrEmpty()
             val how =
                 if (usesCoverScan) {
-                    "Uses the passages the cover scan found about the lead, at the age set in Story phase on the Cover tab. " +
+                    "Uses the passages the cover scan found about the lead. " +
                         "That scan is free once a cover was made; otherwise it checks about 60 chapters first (around 2 cents). "
                 } else {
                     "Your phone finds the chapters that describe ${character.name}, then the decision model checks up to 16 of " +

@@ -45,7 +45,7 @@ class DecisionClientTest {
                 val questions = body.getAsJsonObject("questions")
                 assertEquals(4, questions.getAsJsonObject("appearance").getAsJsonArray("criteria").size())
                 assertEquals(
-                    setOf("appearance", "premise", "imagery", "temporary", "age_shown", "life_stage"),
+                    setOf("appearance", "premise", "imagery", "temporary"),
                     body.getAsJsonObject("questions").keySet(),
                 )
                 assertEquals(1.0, answer.appearance, 0.0)

@@ -114,8 +114,6 @@ class CharacterEngine internal constructor(
                 context.story,
                 character,
                 evidence.passages,
-                evidence.earlierPassages,
-                evidence.phase,
                 styleReference = repository.currentCoverPrompt(context.story),
             )
         val prompt =
@@ -132,8 +130,8 @@ class CharacterEngine internal constructor(
     }
 
     /**
-     * The lead of a novel on automatic cover chapters uses the cover scan (free once a cover was made,
-     * and scoped to the cover's story phase); everyone else, and the lead when that finds nothing, gets
+     * The lead of a novel on automatic cover chapters uses the cover scan (free once a cover was
+     * made); everyone else, and the lead when that finds nothing, gets
      * a scan of the chapters that name them.
      */
     private suspend fun evidence(

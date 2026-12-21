@@ -14,7 +14,6 @@ import com.vinicius741.webnovelarchiver.domain.model.CharacterPortrait
 import com.vinicius741.webnovelarchiver.domain.model.CharacterRole
 import com.vinicius741.webnovelarchiver.domain.model.Story
 import com.vinicius741.webnovelarchiver.domain.model.StoryCharacter
-import com.vinicius741.webnovelarchiver.domain.model.StoryPhase
 import com.vinicius741.webnovelarchiver.feature.story.OptimisticStoryEdits
 import com.vinicius741.webnovelarchiver.feature.story.StoryEdit
 import com.vinicius741.webnovelarchiver.navigation.ScreenModel
@@ -108,7 +107,6 @@ internal data class AiControlsUiState(
     val charactersBusy: Boolean = false,
     val settings: AiSettings = AiSettings(),
     val costs: AiCostLines = AiCostLines(),
-    val coverPhases: List<StoryPhase> = emptyList(),
     val automaticCoverChapters: List<Int>? = null,
     val automaticDescriptionChapters: List<Int>? = null,
 ) {
@@ -149,7 +147,6 @@ private data class AiStoryFingerprint(
     val aiCoverActive: Boolean,
     val coverChapters: List<Int>?,
     val descriptionChapters: List<Int>?,
-    val coverPhase: String?,
 ) {
     constructor(story: Story) : this(
         story.title,
@@ -165,7 +162,6 @@ private data class AiStoryFingerprint(
         AiCoverPlanning.isAiCoverActive(story),
         story.aiCoverContextChapterIndices?.toList(),
         story.aiContextChapterIndices?.toList(),
-        story.aiCoverPhase,
     )
 }
 
@@ -186,8 +182,6 @@ internal interface AiControlsData {
     fun aiSettings(): AiSettings
 
     fun costs(storyId: String): AiCostLines
-
-    fun coverPhases(storyId: String): List<StoryPhase>
 
     fun automaticChapters(
         storyId: String,
@@ -250,11 +244,6 @@ internal interface AiControlsData {
         storyId: String,
         forCover: Boolean,
         indices: List<Int>?,
-    ): Story?
-
-    suspend fun setCoverPhase(
-        storyId: String,
-        stageKey: String?,
     ): Story?
 
     suspend fun characters(
@@ -574,23 +563,6 @@ internal class AiControlsScreenModel(
         }
     }
 
-    fun setCoverPhase(stageKey: String?) {
-        scope.launch {
-            data.setCoverPhase(storyId, stageKey)
-            refresh()
-        }
-    }
-
-    /** Manual cover chapters bypass the scan that finds phases; this returns to automatic selection. */
-    fun useAutomaticCoverChapters() {
-        scope.launch {
-            if (data.setContextChapters(storyId, forCover = true, indices = null) == null) return@launch
-            val found = data.coverPhases(storyId).size > 1
-            message(if (found) "Automatic chapters on" else "Automatic chapters on. Phases are found on the next cover.")
-            refresh()
-        }
-    }
-
     // Content-filter refusals
 
     /**
@@ -691,7 +663,6 @@ internal class AiControlsScreenModel(
             charactersBusy = characterJobs.isNotEmpty(),
             settings = data.aiSettings(),
             costs = data.costs(storyId),
-            coverPhases = data.coverPhases(storyId),
             automaticCoverChapters = data.automaticChapters(storyId, forCover = true),
             automaticDescriptionChapters = data.automaticChapters(storyId, forCover = false),
         )
