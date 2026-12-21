@@ -146,9 +146,10 @@ class ChapterEvidenceSelectorTest {
                 val store = ChapterEvidenceStore(folder)
                 val selection = selector(server, folder).coverSelection(story(80), "test", MODEL, 10, store) {}
                 val chosen = selection.chapters.map { it.number }
-                // Equal scores would keep the ten opening chapters; each fifth of the book gives one instead.
+                // Equal scores keep the ten opening chapters until each later third swaps in one.
                 assertEquals(10, chosen.size)
-                assertEquals((0 until CoverEvidencePlanning.BOOK_SLICES).toSet(), chosen.map { (it - 1) * 5 / 80 }.toSet())
+                assertEquals((1..8).toList(), chosen.take(8))
+                assertEquals((0 until CoverEvidencePlanning.BOOK_PARTS).toSet(), chosen.map { (it - 1) * 3 / 80 }.toSet())
                 assertEquals(chosen.map { it - 1 }, store.selection("s"))
                 assertEquals(chosen.map { it - 1 }, ChapterEvidenceStore(folder).selection("s"))
             }

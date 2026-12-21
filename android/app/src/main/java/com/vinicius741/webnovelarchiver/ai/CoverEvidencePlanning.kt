@@ -30,11 +30,11 @@ internal object CoverEvidencePlanning : EvidenceRubric {
     const val MIN_SCANNED_CHAPTERS = 60
 
     /**
-     * Equal stretches of the downloaded book that each contribute their strongest useful chapter
-     * before the rest of the target goes to the strongest anywhere, so the prompt writer sees the
-     * lead as the story goes on and not only as introduced.
+     * Equal parts of the downloaded book that [chooseChapters] keeps represented, so the prompt
+     * writer sees the lead as the story goes on and not only as introduced. Few parts, so the
+     * strongest chapters keep their places.
      */
-    const val BOOK_SLICES = 5
+    const val BOOK_PARTS = 3
 
     /** A few paragraphs: small enough for one yes/no judgment, large enough to keep a description together. */
     const val PASSAGE_CHARS = 1_500
@@ -132,9 +132,11 @@ internal object CoverEvidencePlanning : EvidenceRubric {
     }
 
     /**
-     * [target] useful chapters (all judged chapters when none is useful) in reading order: the
-     * strongest of each of [BOOK_SLICES] equal stretches between the first and last downloaded
-     * chapter, then the strongest of the rest.
+     * The [target] strongest useful chapters (all judged chapters when none is useful), in reading
+     * order. A part of the book ([BOOK_PARTS]) left without one gets its strongest in place of the
+     * weakest pick from the most crowded part. Swapping only for a missing part keeps strong
+     * chapters, which often carry lasting traits mentioned in passing (a test novel named its
+     * lead's artifact eye only in chapters 11 and 61).
      */
     fun chooseChapters(
         scored: List<ChapterEvidencePlanning.ScoredChapter>,
@@ -145,14 +147,25 @@ internal object CoverEvidencePlanning : EvidenceRubric {
         if (target <= 0 || pool.isEmpty() || downloaded.isEmpty()) return emptyList()
         val first = downloaded.min()
         val span = downloaded.max() - first + 1
-        val slices = minOf(BOOK_SLICES, target)
-        val spread =
-            pool
-                .groupBy { ((it.sample.chapter - first).toLong() * slices / span).toInt().coerceIn(0, slices - 1) }
-                .values
-                .map { slice -> slice.maxBy { it.assessment.utility } }
-        val rest = ChapterEvidencePlanning.choose(pool - spread.toSet(), target - spread.size)
-        return (spread + rest).sortedBy { it.sample.chapter }
+
+        fun part(chapter: ChapterEvidencePlanning.ScoredChapter): Int =
+            ((chapter.sample.chapter - first).toLong() * BOOK_PARTS / span).toInt().coerceIn(0, BOOK_PARTS - 1)
+        val chosen = ChapterEvidencePlanning.choose(pool, target).toMutableList()
+        for (missing in 0 until BOOK_PARTS) {
+            if (chosen.any { part(it) == missing }) continue
+            val best = pool.filter { part(it) == missing }.maxByOrNull { it.assessment.utility } ?: continue
+            val crowded = chosen.groupingBy(::part).eachCount().maxBy { it.value }
+            if (crowded.value < 2) continue
+            // On a tie, the later chapter goes: the introduction usually describes the lead.
+            chosen -=
+                chosen
+                    .filter { part(it) == crowded.key }
+                    .minWith(
+                        compareBy<ChapterEvidencePlanning.ScoredChapter> { it.assessment.utility }.thenByDescending { it.sample.chapter },
+                    )
+            chosen += best
+        }
+        return chosen.sortedBy { it.sample.chapter }
     }
 
     /** A cover needs identifiable visual evidence that is not confined to a temporary scene. */
