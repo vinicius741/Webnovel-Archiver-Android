@@ -92,20 +92,22 @@ class CoverEvidencePlanningTest {
         assertTrue(questions.getAsJsonObject("temporary").toString().contains("growing up"))
     }
 
-    @Test fun `chosen chapters are the strongest and a missing third of the book swaps in its best`() {
-        fun scored(
-            chapter: Int,
-            utility: Double,
-            useful: Boolean = true,
-        ) = ChapterEvidencePlanning.ScoredChapter(
-            ChapterEvidencePlanning.ChapterSample(chapter, "", "", ""),
-            ChapterEvidencePlanning.Assessment(useful, utility),
-        )
+    private fun scored(
+        chapter: Int,
+        utility: Double,
+        useful: Boolean = true,
+    ) = ChapterEvidencePlanning.ScoredChapter(
+        ChapterEvidencePlanning.ChapterSample(chapter, "", "", ""),
+        ChapterEvidencePlanning.Assessment(useful, utility),
+    )
 
-        fun choose(
-            scored: List<ChapterEvidencePlanning.ScoredChapter>,
-            target: Int,
-        ) = CoverEvidencePlanning.chooseChapters(scored, (1..99).toList(), target).map { it.sample.chapter }
+    private fun choose(
+        scored: List<ChapterEvidencePlanning.ScoredChapter>,
+        target: Int,
+        downloaded: List<Int> = (1..99).toList(),
+    ) = CoverEvidencePlanning.chooseChapters(scored, downloaded, target).map { it.sample.chapter }
+
+    @Test fun `chosen chapters are the strongest and a missing third of the book swaps in its best`() {
         // A book its strongest chapters already span keeps exactly those.
         val spanned = (1..8).map { scored(it, 0.9) } + listOf(scored(11, 0.8), scored(50, 0.85), scored(90, 0.85), scored(95, 0.1))
         assertEquals(listOf(1, 2, 3, 4, 5, 6, 7, 8, 50, 90), choose(spanned, 10))
@@ -116,9 +118,31 @@ class CoverEvidencePlanningTest {
         // A single pick is never swapped away, and a third with no useful chapter is left out.
         assertEquals(listOf(1), choose(opening + later, 1))
         assertEquals(listOf(1, 2, 3), choose(opening, 3))
-        // With nothing useful, the judged chapters are still sent.
-        assertEquals(listOf(98), choose(listOf(scored(98, 0.9, useful = false)), 10))
-        assertTrue(choose(opening, 0).isEmpty())
+    }
+
+    @Test fun `the swap drops the weakest pick from any third that keeps another, the later one on a tie`() {
+        // Two equally crowded thirds: the weaker middle pick goes, not the strong opening one.
+        val uneven = listOf(scored(1, 0.99), scored(2, 0.98), scored(40, 0.6), scored(41, 0.5), scored(80, 0.4))
+        assertEquals(listOf(1, 2, 40, 80), choose(uneven, 4))
+        // Equal scores across thirds: the latest chapter goes, keeping the introduction.
+        val even = listOf(scored(1, 0.9), scored(2, 0.9), scored(40, 0.9), scored(41, 0.9), scored(80, 0.5))
+        assertEquals(listOf(1, 2, 40, 80), choose(even, 4))
+    }
+
+    @Test fun `thirds count downloaded chapters by position, so gaps and a late start do not skew them`() {
+        // Chapters 1-9 and 100 are downloaded: the thirds are 1-4, 5-7 and 8-100, not split by chapter number.
+        val gapped = (1..9).map { scored(it, 1.0 - it / 10.0) } + scored(100, 0.05)
+        assertEquals(listOf(1, 5, 8), choose(gapped, 3, (1..9).toList() + 100))
+        // Downloads start at chapter 51: the first third is 51-84 and the empty middle third is skipped.
+        val late = (51..58).map { scored(it, 0.9) } + scored(120, 0.3)
+        assertEquals(listOf(51, 52, 53, 54, 120), choose(late, 5, (51..150).toList()))
+    }
+
+    @Test fun `nothing is chosen without a useful chapter, a target or downloads`() {
+        assertTrue(choose(listOf(scored(98, 0.9, useful = false)), 10).isEmpty())
+        assertTrue(choose(listOf(scored(1, 0.9)), 0).isEmpty())
+        assertTrue(choose(listOf(scored(1, 0.9)), 10, emptyList()).isEmpty())
+        assertTrue(choose(emptyList(), 10).isEmpty())
     }
 
     @Test fun `sampling takes the opening and a mid chapter window and skips blank text`() {

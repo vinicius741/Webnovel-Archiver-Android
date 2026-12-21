@@ -250,9 +250,8 @@ object AiCoverPlanning {
             Which part of the story to show
 
             chapter_excerpts are a sample of the chapters the owner has downloaded, in reading order by
-            downloaded_position, drawn from the opening and from every later part of the book. They skip
-            long stretches, so they show only part of the book and say nothing about chapters you were
-            not given.
+            downloaded_position. They may start after chapter 1 and skip long stretches, so they show
+            only part of the book and say nothing about chapters you were not given.
 
             A cover should show the story a reader spends most of the book in: the lead as they are once
             the story is under way, in a place it keeps returning to. Use the order of the excerpts to
@@ -267,7 +266,7 @@ object AiCoverPlanning {
             what it supports: do not guess at later developments, and do not make a character older than
             the text shows. Neighboring chapters often continue the same scene, which is one piece of
             evidence that it happened and no evidence that it recurs. Weigh the premise across all the
-            excerpts before settling on the most vivid single image, and name the life stage and the
+            excerpts before settling on the most vivid single image, and state the apparent age and the
             setting outright in your prompt.
 
             The protagonist is always the focal subject of the cover, large and in the foreground: the

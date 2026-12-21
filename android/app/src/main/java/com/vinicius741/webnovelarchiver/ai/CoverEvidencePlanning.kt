@@ -132,37 +132,39 @@ internal object CoverEvidencePlanning : EvidenceRubric {
     }
 
     /**
-     * The [target] strongest useful chapters (all judged chapters when none is useful), in reading
-     * order. A part of the book ([BOOK_PARTS]) left without one gets its strongest in place of the
-     * weakest pick from the most crowded part. Swapping only for a missing part keeps strong
-     * chapters, which often carry lasting traits mentioned in passing (a test novel named its
-     * lead's artifact eye only in chapters 11 and 61).
+     * The [target] strongest useful chapters, in reading order. A third of the downloaded chapters
+     * ([BOOK_PARTS], counted by position, so gaps in the download do not skew them) left without one
+     * gets its strongest in place of the weakest pick whose own third keeps another; on a tie the
+     * later chapter goes, since the introduction usually describes the lead. Swapping only for a
+     * missing third keeps strong chapters, which often carry lasting traits mentioned in passing (a
+     * test novel named its lead's artifact eye only in chapters 11 and 61).
      */
     fun chooseChapters(
         scored: List<ChapterEvidencePlanning.ScoredChapter>,
         downloaded: List<Int>,
         target: Int,
     ): List<ChapterEvidencePlanning.ScoredChapter> {
-        val pool = scored.filter { it.assessment.useful }.ifEmpty { scored }
+        val pool = scored.filter { it.assessment.useful }
         if (target <= 0 || pool.isEmpty() || downloaded.isEmpty()) return emptyList()
-        val first = downloaded.min()
-        val span = downloaded.max() - first + 1
+        val positions = downloaded.distinct().sorted()
 
-        fun part(chapter: ChapterEvidencePlanning.ScoredChapter): Int =
-            ((chapter.sample.chapter - first).toLong() * BOOK_PARTS / span).toInt().coerceIn(0, BOOK_PARTS - 1)
+        fun part(chapter: ChapterEvidencePlanning.ScoredChapter): Int {
+            val found = positions.binarySearch(chapter.sample.chapter)
+            val index = if (found >= 0) found else -(found + 1)
+            return (index.toLong() * BOOK_PARTS / positions.size).toInt().coerceIn(0, BOOK_PARTS - 1)
+        }
         val chosen = ChapterEvidencePlanning.choose(pool, target).toMutableList()
         for (missing in 0 until BOOK_PARTS) {
             if (chosen.any { part(it) == missing }) continue
             val best = pool.filter { part(it) == missing }.maxByOrNull { it.assessment.utility } ?: continue
-            val crowded = chosen.groupingBy(::part).eachCount().maxBy { it.value }
-            if (crowded.value < 2) continue
-            // On a tie, the later chapter goes: the introduction usually describes the lead.
-            chosen -=
+            val counts = chosen.groupingBy(::part).eachCount()
+            val weakest =
                 chosen
-                    .filter { part(it) == crowded.key }
-                    .minWith(
+                    .filter { counts.getValue(part(it)) > 1 }
+                    .minWithOrNull(
                         compareBy<ChapterEvidencePlanning.ScoredChapter> { it.assessment.utility }.thenByDescending { it.sample.chapter },
-                    )
+                    ) ?: continue
+            chosen -= weakest
             chosen += best
         }
         return chosen.sortedBy { it.sample.chapter }
