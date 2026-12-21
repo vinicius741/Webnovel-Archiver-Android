@@ -26,12 +26,24 @@ class AiCoverPlanningTest {
             assertTrue(painted.contains(style.direction))
             assertEquals(style, CoverStyle.fromPrompt(painted))
             assertEquals(painted, style.applyTo(painted))
-            assertEquals(CoverStyle.MANGA.applyTo(scene), CoverStyle.MANGA.applyTo(painted))
+            assertEquals(CoverStyle.VEILED_LIGHT.applyTo(scene), CoverStyle.VEILED_LIGHT.applyTo(painted))
             assertEquals(scene, CoverStyle.FREE.applyTo(painted))
             assertEquals(scene, CoverStyle.sceneText(AiCoverPlanning.cleanGeneratedPrompt(painted)!!))
         }
         assertNull(CoverStyle.fromPrompt(scene))
         assertEquals(scene, CoverStyle.FREE.applyTo(scene))
+    }
+
+    @Test
+    fun `retired Manga prompts reopen in Veiled Light without keeping the ink instructions`() {
+        val scene = "Sylvia turns.\n\nMist flows around her."
+        val saved =
+            "Cover style (Manga). Draw a monochrome manga illustration in black ink on white, with varied line weights, " +
+                "deep spot blacks and delicate screentones. Use this rendering style throughout, " +
+                "overriding conflicting medium instructions.\n\n$scene"
+        assertEquals(CoverStyle.VEILED_LIGHT, CoverStyle.fromPrompt(saved))
+        assertEquals(scene, CoverStyle.sceneText(saved))
+        assertEquals(CoverStyle.VEILED_LIGHT.applyTo(scene), CoverStyle.VEILED_LIGHT.applyTo(saved))
     }
 
     @Test

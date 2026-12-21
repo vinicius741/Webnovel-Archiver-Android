@@ -186,11 +186,11 @@ class AiControlsScreenModelTest {
             observe(model)
             assertEquals(CoverStyle.PAINTERLY_ANIME, model.state.value.coverStyle)
             model.typeCoverPrompt("A dragon")
-            model.selectCoverStyle(CoverStyle.MANGA)
+            model.selectCoverStyle(CoverStyle.VEILED_LIGHT)
             val typed = model.state.value.coverPrompt
             assertEquals("A dragon", typed?.text)
             model.startCover(AiCoverJobKind.IMAGE, "A dragon")
-            assertEquals(CoverStyle.MANGA.applyTo("A dragon"), jobs.coverStarts.single().second)
+            assertEquals(CoverStyle.VEILED_LIGHT.applyTo("A dragon"), jobs.coverStarts.single().second)
         }
 
     @Test
@@ -198,23 +198,23 @@ class AiControlsScreenModelTest {
         runTest(dispatcher) {
             val first = model()
             observe(first)
-            first.selectCoverStyle(CoverStyle.MANGA)
-            assertEquals(CoverStyle.MANGA, model().state.value.coverStyle)
+            first.selectCoverStyle(CoverStyle.VEILED_LIGHT)
+            assertEquals(CoverStyle.VEILED_LIGHT, model().state.value.coverStyle)
 
             first.typeCoverPrompt("A dragon")
-            assertEquals(CoverStyle.MANGA, model().state.value.coverStyle)
+            assertEquals(CoverStyle.VEILED_LIGHT, model().state.value.coverStyle)
         }
 
     @Test
     fun clearingOrReusingAPromptKeepsTheStyleItCameWith() =
         runTest(dispatcher) {
-            attention.setCoverPrompt("s1", CoverStyle.MANGA.applyTo("A dragon"))
+            attention.setCoverPrompt("s1", CoverStyle.VEILED_LIGHT.applyTo("A dragon"))
             val model = model()
             observe(model)
 
             model.clearCoverPrompt()
             runCurrent()
-            assertEquals(CoverStyle.MANGA, model.state.value.coverStyle)
+            assertEquals(CoverStyle.VEILED_LIGHT, model.state.value.coverStyle)
 
             model.reuseCoverPrompt(CoverStyle.PHOTO.applyTo("A castle"))
             runCurrent()

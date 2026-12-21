@@ -61,7 +61,7 @@ private fun Context.styleTile(
         when (style) {
             CoverStyle.PAINTERLY_ANIME -> R.drawable.cover_style_0
             CoverStyle.CINEMATIC_ANIME -> R.drawable.cover_style_1
-            CoverStyle.MANGA -> R.drawable.cover_style_2
+            CoverStyle.VEILED_LIGHT -> R.drawable.cover_style_2
             CoverStyle.GRITTY_ANIME -> R.drawable.cover_style_3
             CoverStyle.PHOTO -> R.drawable.cover_style_4
             CoverStyle.NOUVEAU -> R.drawable.cover_style_5

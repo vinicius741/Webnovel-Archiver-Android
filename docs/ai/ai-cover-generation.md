@@ -8,7 +8,9 @@ New configurations use Gemini 4 Neon for writing and Nano Banana 3 for images th
 
 The Cover tab offers six illustrated presets. Painterly anime is the default for a fresh prompt. No preset lets the writer decide the medium or sends a custom prompt unchanged. The examples are local illustrations and cost no credits to browse.
 
-The writer plans the scene around the style. The app adds the actual style instructions as a separate paragraph for the image model. Saved prompts retain that paragraph. The editor separates it from the scene so switching styles needs only the image call. Older prompts open with No preset.
+The writer plans the scene around the style. The app adds the actual style instructions as a separate paragraph for the image model. Saved prompts retain that paragraph. The editor separates it from the scene so switching styles needs only the image call. Prompts without a recognized style paragraph open with No preset.
+
+Veiled Light replaces Manga with soft lavender shadows, loose brushwork and a sharply focused face. Saved Manga prompts reopen with Veiled Light selected and their scene text intact.
 
 Cinematic anime replaced Cel anime, which Nano Banana painted almost the same as Painterly anime. A saved prompt that opens with the old Cel paragraph opens as Cinematic anime (`CoverStyle.RETIRED`).
 
