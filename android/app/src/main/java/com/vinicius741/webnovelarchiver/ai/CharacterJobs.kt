@@ -34,6 +34,8 @@ sealed interface CharacterJobEvent : AiJobEvent {
         override val kind: CharacterJobKind,
         override val characterId: String?,
         val message: String,
+        /** Set when a content filter refused the request, so the user can retry with another model. */
+        val contentBlock: AiContentBlock? = null,
     ) : CharacterJobEvent
 }
 
@@ -52,8 +54,15 @@ class CharacterJobCoordinator(
             keyOf = { it.storyId },
             withMessage = { state, message -> state.copy(message = message) },
             failureEvent = { state, error ->
-                CharacterJobEvent.Failed(state.storyId, state.kind, state.characterId, error.message ?: "Character job failed")
+                CharacterJobEvent.Failed(
+                    state.storyId,
+                    state.kind,
+                    state.characterId,
+                    error.message ?: "Character job failed",
+                    error.contentBlock(),
+                )
             },
+            label = { if (it.kind == CharacterJobKind.FIND) "find characters" else "portrait" },
         )
 
     val jobs: StateFlow<Map<String, CharacterJobState>> get() = coordinator.jobs

@@ -30,6 +30,8 @@ internal data class CoverPrompt(
  * - The job chip's markers: finished results not yet looked at, failures not yet acknowledged
  *   (oldest first, keyed by [AiJobChipPlanning.failureKey]), and dismissed chip entries. Unseen covers
  *   are persisted by the repository instead (`aiCoverUnseen`).
+ * - [blockedJobs]: the latest job per story a content filter refused, until the story's AI tab
+ *   offers to rerun it with another model.
  */
 internal data class AiAttentionState(
     val descriptionDrafts: Map<String, String> = emptyMap(),
@@ -40,6 +42,7 @@ internal data class AiAttentionState(
     val unseenCharacters: Set<String> = emptySet(),
     val failures: Map<String, AiJobFailure> = emptyMap(),
     val dismissed: Set<String> = emptySet(),
+    val blockedJobs: Map<String, AiBlockedJob> = emptyMap(),
 )
 
 /** One process-wide instance ([com.vinicius741.webnovelarchiver.app.AppContainer.aiAttention]); safe to update from any thread. */
@@ -127,6 +130,18 @@ internal class AiAttention {
     }
 
     fun dismiss(key: String) = mutableState.update { it.copy(dismissed = it.dismissed + key) }
+
+    fun recordBlocked(job: AiBlockedJob) = mutableState.update { it.copy(blockedJobs = it.blockedJobs + (job.storyId to job)) }
+
+    /** Removes and returns [storyId]'s blocked job, so its retry offer shows once. */
+    fun takeBlocked(storyId: String): AiBlockedJob? {
+        var taken: AiBlockedJob? = null
+        mutableState.update { state ->
+            taken = state.blockedJobs[storyId]
+            if (taken == null) state else state.copy(blockedJobs = state.blockedJobs - storyId)
+        }
+        return taken
+    }
 
     private fun nextRevision(): Int = synchronized(this) { ++promptRevision }
 }

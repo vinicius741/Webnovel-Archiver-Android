@@ -123,6 +123,18 @@ internal class SimulationResponder(
         val fault = config.scenario.faults[stage]
         if (fault != null) journal.event("fault", stage, fault)
         if (fault == "timeout") throw SocketTimeoutException("Simulated timeout")
+        if (fault == "filtered" && body?.get("model")?.asString == FILTERED_MODEL) {
+            // Only the configured model is "hosted on Azure"; the catalog's alternative passes.
+            return if (body.getAsJsonObject("provider")?.has("ignore") == true) {
+                response(
+                    request,
+                    404,
+                    "{\"error\":{\"code\":404,\"message\":\"No allowed providers are available for the selected model.\"}}",
+                )
+            } else {
+                response(request, 400, FILTERED_BODY)
+            }
+        }
         val status = fault?.toIntOrNull() ?: if (fault == "retry" && attempt == 1) 429 else 200
         if (status != 200) return response(request, status, "{\"error\":{\"message\":\"Simulated provider error\"}}")
         val data =
@@ -182,6 +194,9 @@ internal class SimulationResponder(
                         {"id":"simulation/text","name":"Simulation text","context_length":128000,
                          "pricing":{"prompt":"0.000001","completion":"0.000002"},"supported_parameters":["reasoning"],
                          "architecture":{"output_modalities":["text"]}},
+                        {"id":"simulation/text-alt","name":"Simulation text (unfiltered)","context_length":128000,
+                         "pricing":{"prompt":"0.000001","completion":"0.000002"},"supported_parameters":["reasoning"],
+                         "architecture":{"output_modalities":["text"]}},
                         {"id":"simulation/decisions","name":"Simulation decisions","architecture":{"output_modalities":["decisions"]}},
                         {"id":"simulation/image","name":"Simulation image","architecture":{"output_modalities":["image"]},
                          "supported_parameters":{"aspect_ratio":["2:3"],"output_format":["png"],"resolution":["1K"]}}
@@ -198,7 +213,13 @@ internal class SimulationResponder(
                 add(
                     "data",
                     JsonArray().apply {
-                        models.filter { it.asJsonObject.get("id").asString == id }.forEach { add(it) }
+                        models
+                            .filter {
+                                it.asJsonObject
+                                    .get("id")
+                                    .asString
+                                    .startsWith(id)
+                            }.forEach { add(it) }
                     },
                 )
             }
@@ -460,3 +481,8 @@ internal class SimulationResponder(
             "%02x".format(it)
         }
 }
+
+/** The `filtered` fault refuses only this model, the way Azure's filter refuses an OpenAI model. */
+private const val FILTERED_MODEL = "simulation/text"
+private const val FILTERED_BODY =
+    "{\"error\":{\"code\":400,\"message\":\"The response was filtered due to the prompt triggering our content management policy.\"}}"

@@ -79,6 +79,8 @@ data class OpenRouterKeyUsage(
 open class OpenRouterException(
     message: String,
     open val receipt: OpenRouterResponseReceipt? = null,
+    /** The HTTP status of a failed call; null for failures found in a 200 response. */
+    val httpCode: Int? = null,
 ) : Exception(message)
 
 /** Empty text responses are retryable and can still carry a billed receipt. */

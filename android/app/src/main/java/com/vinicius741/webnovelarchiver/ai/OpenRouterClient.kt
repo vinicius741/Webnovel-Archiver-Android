@@ -7,6 +7,7 @@ import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
+import timber.log.Timber
 import java.util.Base64
 import java.util.concurrent.TimeUnit
 
@@ -28,7 +29,13 @@ class OpenRouterClient(
     internal var cachedModels: List<OpenRouterModel>? = null
         private set
 
-    /** POST /api/v1/chat/completions; throws [OpenRouterException] with friendly messages for auth/credit/model/rate-limit failures. */
+    /**
+     * POST /api/v1/chat/completions; throws [OpenRouterException] with friendly messages for
+     * auth/credit/model/rate-limit failures and [OpenRouterContentBlockedException] for a content
+     * filter. A refusal from Azure's filter (the strictest host of OpenAI models) is retried once
+     * with Azure excluded, unless the caller pinned its own [provider] routing: the 4xx was not
+     * billed, and other hosts of the same model often accept the text.
+     */
     suspend fun chatCompletion(
         apiKey: String,
         model: String,
@@ -39,6 +46,40 @@ class OpenRouterClient(
         provider: JsonObject? = null,
         reasoningEffort: String? = "low",
     ): OpenRouterChatCompletionResult {
+        val request = { routing: JsonObject? ->
+            chatRequest(apiKey, model, messages, maxTokens, temperature, responseFormat, routing, reasoningEffort)
+        }
+        val blocked =
+            try {
+                return completeOnce(request(provider), model)
+            } catch (block: AzureContentBlock) {
+                block
+            }
+        if (provider != null) throw blocked.exception
+        Timber.w("%s was refused by Azure's content filter; retrying once without Azure", model)
+        return try {
+            completeOnce(request(EXCLUDE_AZURE), model)
+        } catch (again: AzureContentBlock) {
+            throw again.exception
+        } catch (unroutable: OpenRouterException) {
+            // No other provider serves the model, so Azure's refusal is the real answer.
+            if (unroutable.httpCode == 404 || unroutable.message.orEmpty().contains("no allowed providers", ignoreCase = true)) {
+                throw blocked.exception
+            }
+            throw unroutable
+        }
+    }
+
+    private fun chatRequest(
+        apiKey: String,
+        model: String,
+        messages: List<OpenRouterMessage>,
+        maxTokens: Int,
+        temperature: Double?,
+        responseFormat: JsonObject?,
+        provider: JsonObject?,
+        reasoningEffort: String?,
+    ): Request {
         val body =
             JsonObject().apply {
                 addProperty("model", model)
@@ -55,29 +96,48 @@ class OpenRouterClient(
                     },
                 )
             }
-        val request =
-            Request
-                .Builder()
-                .url("$rootUrl/api/v1/chat/completions")
-                .header("Authorization", "Bearer $apiKey")
-                .post(body.toString().toRequestBody(JSON))
-                .build()
-        return execute(request) { responseJson, httpCode ->
+        return Request
+            .Builder()
+            .url("$rootUrl/api/v1/chat/completions")
+            .header("Authorization", "Bearer $apiKey")
+            .post(body.toString().toRequestBody(JSON))
+            .build()
+    }
+
+    /** One chat call; an Azure content refusal comes back as [AzureContentBlock] so the caller can reroute. */
+    private suspend fun completeOnce(
+        request: Request,
+        model: String,
+    ): OpenRouterChatCompletionResult =
+        execute(request) { responseJson, httpCode ->
             val receipt = responseReceipt(responseJson, requestedModel = model)
             when {
                 httpCode == 200 -> parseChatCompletion(responseJson, requestedModel = model)
-                httpCode == 401 -> throw OpenRouterException("Invalid OpenRouter API key. Check Settings → AI Settings.", receipt)
-                httpCode == 402 -> throw OpenRouterException("OpenRouter reports insufficient credits for this API key.", receipt)
+                httpCode == 401 -> throw OpenRouterException("Invalid OpenRouter API key. Check Settings → AI Settings.", receipt, httpCode)
+                httpCode == 402 -> throw OpenRouterException("OpenRouter reports insufficient credits for this API key.", receipt, httpCode)
                 // Routing failures also land here; the detail distinguishes "model not found" from "no allowed providers".
                 httpCode == 404 -> throw OpenRouterException(
                     "Model not found on OpenRouter: $model (${serverMessage(responseJson)})",
                     receipt,
+                    httpCode,
                 )
-                httpCode == 429 -> throw OpenRouterException("OpenRouter rate limit reached. Try again in a moment.", receipt)
-                else -> throw OpenRouterException("OpenRouter request failed (HTTP $httpCode): ${serverMessage(responseJson)}", receipt)
+                httpCode == 429 -> throw OpenRouterException("OpenRouter rate limit reached. Try again in a moment.", receipt, httpCode)
+                OpenRouterContentFilter.isBlocked(httpCode, responseJson) -> {
+                    val provider = OpenRouterContentFilter.providerName(responseJson)
+                    val azure = OpenRouterContentFilter.isAzure(provider, responseJson)
+                    // Azure's refusal often leaves the provider unnamed; its wording identifies it.
+                    val block = AiContentBlock(model, provider ?: AZURE.takeIf { azure }, AiModelRole.TEXT)
+                    val exception = OpenRouterContentBlockedException(block, receipt)
+                    throw if (azure) AzureContentBlock(exception) else exception
+                }
+                else -> throw httpFailure(responseJson, httpCode, model, receipt)
             }
         }
-    }
+
+    /** Carries an Azure refusal out of [completeOnce] so [chatCompletion] can retry it once. */
+    private class AzureContentBlock(
+        val exception: OpenRouterContentBlockedException,
+    ) : Exception(exception.message)
 
     /** Raw Decisions response so cover evidence selection can record each receipt and retry transient failures. */
     internal suspend fun submitDecisions(
@@ -258,6 +318,12 @@ class OpenRouterClient(
                 ?.trim()
                 .orEmpty()
         val finishReason = choice?.string("finish_reason")
+        if (OpenRouterContentFilter.isBlockedFinish(finishReason)) {
+            throw OpenRouterContentBlockedException(
+                AiContentBlock(requestedModel, responseJson.string("provider"), AiModelRole.TEXT),
+                receipt,
+            )
+        }
         if (content.isEmpty() && finishReason != "length") {
             throw OpenRouterEmptyCompletionException(
                 "The model returned an empty description. Try again or pick a different model.",
@@ -283,11 +349,30 @@ class OpenRouterClient(
             404 -> OpenRouterException("Model not found on OpenRouter: $model", responseReceipt(responseJson, model))
             429 -> OpenRouterException("OpenRouter rate limit reached. Try again in a moment.", responseReceipt(responseJson, model))
             else ->
-                OpenRouterException(
-                    "OpenRouter request failed (HTTP $httpCode): ${serverMessage(responseJson)}",
-                    responseReceipt(responseJson, model),
-                )
+                if (OpenRouterContentFilter.isBlocked(httpCode, responseJson)) {
+                    OpenRouterContentBlockedException(
+                        AiContentBlock(model, OpenRouterContentFilter.providerName(responseJson), AiModelRole.IMAGE),
+                        responseReceipt(responseJson, model),
+                    )
+                } else {
+                    httpFailure(responseJson, httpCode, model, responseReceipt(responseJson, model))
+                }
         }
+
+    /** Any other failed call, naming the model and the upstream provider so a log alone says where it failed. */
+    private fun httpFailure(
+        responseJson: JsonObject,
+        httpCode: Int,
+        model: String,
+        receipt: OpenRouterResponseReceipt,
+    ): OpenRouterException {
+        val provider = OpenRouterContentFilter.providerName(responseJson)?.let { ", provider $it" }.orEmpty()
+        return OpenRouterException(
+            "OpenRouter request failed (HTTP $httpCode, $model$provider): ${serverMessage(responseJson)}",
+            receipt,
+            httpCode,
+        )
+    }
 
     private fun parseImage(
         responseJson: JsonObject,
@@ -343,12 +428,17 @@ class OpenRouterClient(
         )
     }
 
-    private fun serverMessage(responseJson: JsonObject): String =
-        responseJson
-            .getAsJsonObject("error")
-            ?.string("message")
-            ?.takeIf { it.isNotBlank() }
-            ?: "no error detail"
+    /** The error's message; OpenRouter's generic "Provider returned error" is followed by the provider's own body. */
+    private fun serverMessage(responseJson: JsonObject): String {
+        val error = responseJson.get("error")?.takeIf { it.isJsonObject }?.asJsonObject
+        val message = error?.string("message")?.takeIf { it.isNotBlank() }
+        val raw = OpenRouterContentFilter.rawDetail(error?.get("metadata")?.takeIf { it.isJsonObject }?.asJsonObject)
+        return when {
+            message == null -> raw ?: "no error detail"
+            raw == null || raw in message -> message
+            else -> "$message: $raw"
+        }
+    }
 
     /** Returns a string-valued JSON primitive, including numeric primitives without Double conversion. */
     private fun JsonObject.scalarString(key: String): String? {
@@ -377,6 +467,11 @@ class OpenRouterClient(
 
     companion object {
         internal const val PRODUCTION_BASE_URL = "https://openrouter.ai"
+        private const val AZURE = "Azure"
+
+        /** Provider routing that skips Azure; built fresh per call because Gson objects are mutable. */
+        private val EXCLUDE_AZURE: JsonObject
+            get() = JsonObject().apply { add("ignore", JsonArray().apply { add("azure") }) }
         private const val DECISIONS_MODALITY = "decisions"
 
         /** Unknown modalities stay listed (older catalog shape); anything beyond text is excluded. */

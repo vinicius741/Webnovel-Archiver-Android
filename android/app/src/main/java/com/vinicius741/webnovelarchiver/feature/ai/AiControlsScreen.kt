@@ -124,7 +124,8 @@ internal class AiTabRender(
 /**
  * Keeps one render of the AI tab in step with its model while the render's root is attached. A
  * change of layout (see [AiControlsUiState.layoutKey]) re-renders the tab; otherwise loaded parts
- * fill their slots and progress messages patch their lines. Model messages become toasts.
+ * fill their slots and progress messages patch their lines. Model messages become toasts, and a
+ * job a content filter refused opens the try-another-model dialog.
  */
 private class AiControlsRenderer(
     private val host: ScreenHost,
@@ -136,6 +137,7 @@ private class AiControlsRenderer(
     fun start() {
         root.bindWhileAttached(host.scope, render.model.state) { apply(it) }
         root.bindWhileAttached(host.scope, render.model.messages) { host.toast(it) }
+        root.bindWhileAttached(host.scope, render.model.blockedJobs) { showBlockedJobDialog(host, render.model, it) }
     }
 
     private fun apply(next: AiControlsUiState) {

@@ -5,6 +5,7 @@ One folder per subject. Keep this list current when documents change.
 ## `ai/`
 
 - `ai-characters.md` — Characters tab: name counting, character list, portraits.
+- `ai-content-filters.md` — Content-filter refusals: detection, the Azure reroute, the try-another-model dialog.
 - `ai-cost-tracking.md` — OpenRouter cost receipts, history, and key counters.
 - `ai-cover-generation.md` — AI cover art: evidence selection, prompts, storage, backups.
 - `ai-description-generation.md` — AI novel descriptions: flow, settings, cost controls.

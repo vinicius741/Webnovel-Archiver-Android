@@ -9,6 +9,8 @@ import com.vinicius741.webnovelarchiver.ai.CharacterJobEvent
 import com.vinicius741.webnovelarchiver.ai.CharacterJobKind
 import com.vinicius741.webnovelarchiver.data.storage.AiCoverDraftRecord
 import com.vinicius741.webnovelarchiver.feature.ai.AiAttention
+import com.vinicius741.webnovelarchiver.feature.ai.AiBlockedJob
+import com.vinicius741.webnovelarchiver.feature.ai.AiBlockedJobPlanning
 import com.vinicius741.webnovelarchiver.feature.ai.AiControlsTab
 import com.vinicius741.webnovelarchiver.navigation.AppRoute
 import com.vinicius741.webnovelarchiver.operations.StoryOperationKind
@@ -93,7 +95,7 @@ private fun MainActivity.presentCoverEvent(
             }
         is AiCoverJobEvent.Failed -> {
             event.persistedPrompt?.let { attention.replaceCoverPreviewWithPrompt(event.storyId, it) }
-            reportFailure(attention, event.storyId, AiControlsTab.COVER, event.message)
+            reportFailure(attention, event.storyId, AiControlsTab.COVER, event.message, AiBlockedJobPlanning.fromCover(event))
         }
     }
 }
@@ -109,7 +111,8 @@ private fun MainActivity.presentDescriptionEvent(
             // The chip points back to the waiting preview; the open Description tab marks it seen at once.
             attention.markUnseen(event.storyId, AiControlsTab.DESCRIPTION)
         }
-        is AiDescriptionJobEvent.Failed -> reportFailure(attention, event.storyId, AiControlsTab.DESCRIPTION, event.message)
+        is AiDescriptionJobEvent.Failed ->
+            reportFailure(attention, event.storyId, AiControlsTab.DESCRIPTION, event.message, AiBlockedJobPlanning.fromDescription(event))
     }
 }
 
@@ -123,16 +126,30 @@ private fun MainActivity.presentCharacterEvent(
             attention.markUnseen(event.storyId, AiControlsTab.CHARACTERS)
             toast(if (event.kind == CharacterJobKind.FIND) "Characters found" else "Portrait of ${event.characterName} ready")
         }
-        is CharacterJobEvent.Failed -> toast(event.message)
+        is CharacterJobEvent.Failed -> {
+            val blocked = AiBlockedJobPlanning.fromCharacter(event)
+            blocked?.let(attention::recordBlocked)
+            // The open AI tab offers to retry with another model instead.
+            if (blocked == null || !viewingAiTab(event.storyId)) toast(event.message)
+        }
     }
 }
 
-/** On the story's AI tab a failure is a toast; anywhere else the job chip shows it until dismissed. */
+/**
+ * On the story's AI tab a failure is a toast; anywhere else the job chip shows it until dismissed.
+ * A content-filter refusal ([blocked]) is also kept for the AI tab, which offers to rerun it with
+ * another model in place of the toast, at once or when the user opens it.
+ */
 private fun MainActivity.reportFailure(
     attention: AiAttention,
     storyId: String,
     tab: AiControlsTab,
     message: String,
+    blocked: AiBlockedJob?,
 ) {
-    if (viewingAiTab(storyId)) toast(message) else attention.recordFailure(storyId, tab, message)
+    blocked?.let(attention::recordBlocked)
+    when {
+        !viewingAiTab(storyId) -> attention.recordFailure(storyId, tab, message)
+        blocked == null -> toast(message)
+    }
 }

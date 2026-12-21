@@ -20,6 +20,8 @@ sealed interface AiDescriptionJobEvent : AiJobEvent {
     data class Failed(
         override val storyId: String,
         val message: String,
+        /** Set when a content filter refused the request, so the user can retry with another model. */
+        val contentBlock: AiContentBlock? = null,
     ) : AiDescriptionJobEvent
 }
 
@@ -36,7 +38,10 @@ class AiDescriptionJobCoordinator(
             scope = scope,
             keyOf = { it.storyId },
             withMessage = { state, message -> state.copy(message = message) },
-            failureEvent = { state, error -> AiDescriptionJobEvent.Failed(state.storyId, error.message ?: "AI description failed") },
+            failureEvent = { state, error ->
+                AiDescriptionJobEvent.Failed(state.storyId, error.message ?: "AI description failed", error.contentBlock())
+            },
+            label = { "description" },
         )
 
     /** The running draft by story id; empty = idle. */

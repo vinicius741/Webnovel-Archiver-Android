@@ -1,8 +1,11 @@
 package com.vinicius741.webnovelarchiver.feature.ai
 
+import com.vinicius741.webnovelarchiver.ai.AiContentBlock
 import com.vinicius741.webnovelarchiver.ai.AiCoverDraft
 import com.vinicius741.webnovelarchiver.ai.AiCoverJobKind
 import com.vinicius741.webnovelarchiver.ai.AiCoverJobState
+import com.vinicius741.webnovelarchiver.ai.AiModelRole
+import com.vinicius741.webnovelarchiver.ai.AiModelSelection
 import com.vinicius741.webnovelarchiver.ai.CharacterJobKind
 import com.vinicius741.webnovelarchiver.ai.CharacterJobState
 import com.vinicius741.webnovelarchiver.ai.CoverStyle
@@ -417,6 +420,54 @@ class AiControlsScreenModelTest {
         }
 
     @Test
+    fun aBlockedJobIsOfferedOnceAndRetriesWithThePickedModel() =
+        runTest(dispatcher) {
+            val block = AiContentBlock("openai/gpt-x", "Azure", AiModelRole.TEXT)
+            attention.recordBlocked(AiBlockedJob("s1", block, AiRetry.Description))
+            val model = model()
+            val offered = mutableListOf<AiBlockedJob>()
+            backgroundScope.launch(dispatcher) { model.blockedJobs.toList(offered) }
+            observe(model)
+            model.refresh()
+            runCurrent()
+
+            assertEquals(listOf(AiBlockedJob("s1", block, AiRetry.Description)), offered)
+            assertTrue(
+                attention.state.value.blockedJobs
+                    .isEmpty(),
+            )
+
+            model.retryBlocked(offered.single(), AiModelSelection("google/gemini", "low"))
+            runCurrent()
+
+            assertEquals("google/gemini", data.settings.descriptionModel)
+            assertEquals(listOf("s1"), jobs.descriptionStarts)
+        }
+
+    @Test
+    fun aBlockedImageRepaintsThePromptInTheBox() =
+        runTest(dispatcher) {
+            attention.setCoverPrompt("s1", "a knight at dusk")
+            val model = model()
+            observe(model)
+
+            model.retryBlocked(
+                AiBlockedJob("s1", AiContentBlock("img/model", null, AiModelRole.IMAGE), AiRetry.Cover(AiCoverJobKind.IMAGE)),
+                AiModelSelection("img/other"),
+            )
+            runCurrent()
+
+            assertEquals("img/other", data.settings.imageModel)
+            assertEquals(AiCoverJobKind.IMAGE, jobs.coverStarts.single().first)
+            assertTrue(
+                jobs.coverStarts
+                    .single()
+                    .second!!
+                    .endsWith("a knight at dusk"),
+            )
+        }
+
+    @Test
     fun applyingADescriptionSavesItAndDropsTheDraft() =
         runTest(dispatcher) {
             attention.setDescriptionDraft("s1", "A synopsis")
@@ -480,7 +531,13 @@ class AiControlsScreenModelTest {
 
         override val unseenCovers: StateFlow<Map<String, Any>> = unseen
 
-        override fun aiSettings() = AiSettings()
+        var settings = AiSettings()
+
+        override fun aiSettings() = settings
+
+        override suspend fun saveAiSettings(edit: (AiSettings) -> AiSettings) {
+            settings = edit(settings)
+        }
 
         override fun costs(storyId: String) = AiCostLines()
 

@@ -103,6 +103,16 @@
       "expectedFailure": true
     },
     {
+      "id": "ai-description-filtered",
+      "action": "description",
+      "screen": "aicontrols",
+      "description": "Content filter refuses the configured model; the AI tab offers another",
+      "faults": {
+        "description": "filtered"
+      },
+      "expectedFailure": true
+    },
+    {
       "id": "ai-prompt-401",
       "action": "cover",
       "screen": "aicontrols",
