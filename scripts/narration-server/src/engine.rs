@@ -360,7 +360,7 @@ impl Engine {
     /// What a request is told while the worker is gone and another may not start yet. It reads as a
     /// stop, so the app holds this computer's sentences until then instead of retrying each one.
     fn lost_busy(&self, state: &State) -> Busy {
-        let mut busy = self.busy(state, "lost its model to a memory shortage and will load it again");
+        let mut busy = self.busy(state, "stopped generating unexpectedly and will reload its model");
         busy.level = Level::Critical;
         let left = state.lost_at.map_or(Duration::ZERO, |at| state.lost_cooldown.saturating_sub(at.elapsed()));
         busy.retry_after = left.max(Duration::from_secs(5));
