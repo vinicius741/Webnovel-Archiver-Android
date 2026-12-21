@@ -1,0 +1,8 @@
+# AI content filters
+
+- A provider's content filter can refuse a novel's text (or an image prompt). `OpenRouterContentFilter` recognises the refusal: OpenRouter moderation (403 with `reasons`/`flagged_input`), an upstream 4xx naming a content policy, or `finish_reason: content_filter`. It becomes `OpenRouterContentBlockedException` with the model, the provider and the role (text or image).
+- Azure serves OpenAI models behind the strictest filter. `OpenRouterClient.chatCompletion` retries an Azure refusal once with `provider.ignore = ["azure"]`, unless the caller set its own routing. If no other provider serves the model (404 or "no allowed providers"), the Azure refusal is the result. Images are not rerouted.
+- A refusal is deterministic for the same text, so never retry the same model automatically.
+- Job failure events carry the `AiContentBlock`. `AiJobUiBridge` records it in `AiAttention.blockedJobs`, and the story's AI tab shows the block dialog once, at once or the next time the tab opens. The dialog explains the block and offers another model from the normal picker. Try again saves that model globally (description model or cover image model) and reruns the same job. An image refusal repaints the prompt box, so the prompt call is not billed again.
+- Every other HTTP failure names the model, the upstream provider and the provider's own error body, so an exported activity log shows where a call failed. Job failure logs name the job (description, cover kind, find characters, portrait).
+- Offline QA: `scripts/simulate.py run ai-description-filtered` refuses `simulation/text` and accepts `simulation/text-alt`.

@@ -45,6 +45,8 @@ class AiJobCoordinator<S : AiJobModel, E : AiJobEvent>(
     private val queueEnabled: Boolean = false,
     /** Message a queued entry shows once it starts running; null keeps its queued message. */
     private val queuedStartMessage: String? = null,
+    /** Names the job in failure logs (e.g. "cover prompt"), so an exported log says what failed. */
+    private val label: (S) -> String = { "AI job" },
 ) {
     private class Pending<S, E>(
         val state: S,
@@ -194,7 +196,7 @@ class AiJobCoordinator<S : AiJobModel, E : AiJobEvent>(
         } catch (
             @Suppress("TooGenericExceptionCaught") error: Throwable,
         ) {
-            Timber.w(error, "AI job failed for %s", state.storyId)
+            Timber.w(error, "AI job failed for %s (%s)", state.storyId, label(state))
             // The latest state carries mid-run attachments (e.g. an already-persisted prompt).
             val latest = _jobs.value[jobKey] ?: state
             if (!slotReleased) {

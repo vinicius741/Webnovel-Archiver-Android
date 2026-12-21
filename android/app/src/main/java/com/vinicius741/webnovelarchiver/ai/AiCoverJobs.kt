@@ -40,6 +40,8 @@ sealed interface AiCoverJobEvent : AiJobEvent {
         val message: String,
         /** Prompt already persisted before a later one-step image failure. */
         val persistedPrompt: String? = null,
+        /** Set when a content filter refused the request, so the user can retry with another model. */
+        val contentBlock: AiContentBlock? = null,
     ) : AiCoverJobEvent
 }
 
@@ -63,8 +65,10 @@ class AiCoverJobCoordinator(
                     state.kind,
                     error.message ?: "AI cover failed",
                     state.persistedPrompt,
+                    error.contentBlock(),
                 )
             },
+            label = { "cover ${it.kind.name.lowercase()}" },
         )
 
     /** Running cover jobs by story id; empty = idle. */

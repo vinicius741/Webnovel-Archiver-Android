@@ -5,6 +5,7 @@ import com.vinicius741.webnovelarchiver.ai.AiCoverJobKind
 import com.vinicius741.webnovelarchiver.ai.AiCoverJobState
 import com.vinicius741.webnovelarchiver.ai.AiCoverPlanning
 import com.vinicius741.webnovelarchiver.ai.AiDescriptionJobCoordinator
+import com.vinicius741.webnovelarchiver.ai.AiModelSelection
 import com.vinicius741.webnovelarchiver.ai.CharacterJobState
 import com.vinicius741.webnovelarchiver.ai.CoverStyle
 import com.vinicius741.webnovelarchiver.data.storage.AiCoverVersion
@@ -266,6 +267,9 @@ internal interface AiControlsData {
         characterId: String,
         portraitId: String,
     )
+
+    /** Saves the global AI settings (a model picked to replace one a content filter refused). */
+    suspend fun saveAiSettings(edit: (AiSettings) -> AiSettings)
 }
 
 /** The process-wide AI jobs the tab starts and watches (fake it in tests). */
@@ -332,6 +336,11 @@ internal class AiControlsScreenModel(
 
     /** One-off messages for the user, buffered until a renderer shows them. */
     val messages: Flow<String> = messageChannel.receiveAsFlow()
+
+    private val blockedChannel = Channel<AiBlockedJob>(1, BufferOverflow.DROP_OLDEST)
+
+    /** Jobs a content filter refused; the renderer offers to rerun each with another model. */
+    val blockedJobs: Flow<AiBlockedJob> = blockedChannel.receiveAsFlow()
 
     init {
         this.scope.launch {
@@ -582,6 +591,44 @@ internal class AiControlsScreenModel(
         }
     }
 
+    // Content-filter refusals
+
+    /**
+     * Saves [selection] as the model the content filter refused (globally, like AI Settings) and
+     * reruns the refused job with it. An image refusal repaints the prompt in the box; without one
+     * the whole cover runs again.
+     */
+    fun retryBlocked(
+        job: AiBlockedJob,
+        selection: AiModelSelection,
+    ) {
+        scope.launch {
+            attempt("Could not save the model. Try again.") {
+                data.saveAiSettings { AiBlockedJobPlanning.withModel(it, job.block.role, selection) }
+            } ?: return@launch
+            refresh()
+            when (val retry = job.retry) {
+                AiRetry.Description -> startDescription()
+                is AiRetry.Cover -> {
+                    val prompt =
+                        state.value.coverPrompt
+                            ?.text
+                            ?.takeIf { it.isNotBlank() }
+                    when {
+                        retry.kind != AiCoverJobKind.IMAGE -> startCover(retry.kind)
+                        prompt != null -> startCover(AiCoverJobKind.IMAGE, prompt)
+                        else -> startCover(AiCoverJobKind.ONE_STEP)
+                    }
+                }
+                AiRetry.FindCharacters -> startFindCharacters()
+                is AiRetry.Portrait -> {
+                    val character = data.characters(storyId, null).roster?.firstOrNull { it.id == retry.characterId }
+                    if (character == null) message("That character is no longer in the list") else startPortrait(character)
+                }
+            }
+        }
+    }
+
     // Characters
 
     fun startFindCharacters() {
@@ -652,6 +699,8 @@ internal class AiControlsScreenModel(
 
     /** While watched: the open sub-tab is looked at, and what it shows is loaded or settled. */
     private fun react(state: AiControlsUiState) {
+        // Taken before anything else: the offer shows once, whichever sub-tab is open.
+        if (storyId in attention.state.value.blockedJobs) attention.takeBlocked(storyId)?.let { blockedChannel.trySend(it) }
         attention.markSeen(storyId, state.tab)
         when (state.tab) {
             AiControlsTab.COVER -> {
@@ -750,14 +799,17 @@ internal class AiControlsScreenModel(
 
     /** Keeps storage failures recoverable without swallowing cancellation. */
     @Suppress("TooGenericExceptionCaught")
-    private suspend fun <T> attempt(action: suspend () -> T): T? =
+    private suspend fun <T> attempt(
+        failure: String = "Could not load or save cover work. Check available storage and try again.",
+        action: suspend () -> T,
+    ): T? =
         try {
             action()
         } catch (cancelled: CancellationException) {
             throw cancelled
         } catch (error: Exception) {
-            Timber.w(error, "Could not load or save AI cover work")
-            message("Could not load or save cover work. Check available storage and try again.")
+            Timber.w(error, "AI tab storage action failed")
+            message(failure)
             null
         }
 

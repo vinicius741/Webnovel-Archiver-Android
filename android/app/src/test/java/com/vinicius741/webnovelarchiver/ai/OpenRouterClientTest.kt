@@ -469,6 +469,135 @@ class OpenRouterClientTest {
             assertTrue(error is OpenRouterException)
             assertTrue(error?.message?.contains("empty image model list") == true)
         }
+
+    private fun chatOk(content: String = "ok") =
+        MockResponse().setBody(
+            """{"id":"gen-ok","choices":[{"finish_reason":"stop","message":{"role":"assistant","content":"$content"}}]}""",
+        )
+
+    private val azureRefusal =
+        """{"error":{"code":400,"message":"The response was filtered due to the prompt triggering our content management policy."}}"""
+
+    private suspend fun chat(provider: com.google.gson.JsonObject? = null) =
+        client.chatCompletion("key", "openai/gpt-x", listOf(OpenRouterMessage("user", "hi")), 10, provider = provider)
+
+    @Test
+    fun `an Azure content refusal is retried once with Azure excluded`() =
+        runBlocking {
+            server.enqueue(MockResponse().setResponseCode(400).setBody(azureRefusal))
+            server.enqueue(chatOk("rerouted"))
+
+            assertEquals("rerouted", chat().content)
+
+            val first =
+                com.google.gson.JsonParser
+                    .parseString(server.takeRequest().body.readUtf8())
+                    .asJsonObject
+            val second =
+                com.google.gson.JsonParser
+                    .parseString(server.takeRequest().body.readUtf8())
+                    .asJsonObject
+            assertNull(first.get("provider"))
+            assertEquals("azure", second.getAsJsonObject("provider").getAsJsonArray("ignore")[0].asString)
+        }
+
+    @Test
+    fun `an Azure refusal for a model only Azure serves surfaces as a content block naming Azure`() =
+        runBlocking {
+            server.enqueue(MockResponse().setResponseCode(400).setBody(azureRefusal))
+            server.enqueue(
+                MockResponse()
+                    .setResponseCode(
+                        404,
+                    ).setBody("""{"error":{"message":"No allowed providers are available for the selected model."}}"""),
+            )
+
+            val error = runCatching { chat() }.exceptionOrNull() as OpenRouterContentBlockedException
+
+            assertEquals(AiContentBlock("openai/gpt-x", "Azure", AiModelRole.TEXT), error.block)
+            assertTrue(error.message!!.contains("Blocked by a content filter"))
+            assertEquals(2, server.requestCount)
+        }
+
+    @Test
+    fun `a caller's own provider routing is never retried`() =
+        runBlocking {
+            server.enqueue(MockResponse().setResponseCode(400).setBody(azureRefusal))
+            val routing =
+                com.google.gson
+                    .JsonObject()
+                    .apply { addProperty("sort", "price") }
+
+            val error = runCatching { chat(routing) }.exceptionOrNull()
+
+            assertTrue(error is OpenRouterContentBlockedException)
+            assertEquals(1, server.requestCount)
+        }
+
+    @Test
+    fun `a moderation refusal from another provider is a content block without a retry`() =
+        runBlocking {
+            server.enqueue(
+                MockResponse()
+                    .setResponseCode(403)
+                    .setBody(
+                        """{"error":{"code":403,"message":"Input flagged","metadata":{"reasons":["violence"],"provider_name":"Google"}}}""",
+                    ),
+            )
+
+            val error = runCatching { chat() }.exceptionOrNull() as OpenRouterContentBlockedException
+
+            assertEquals("Google", error.block.provider)
+            assertEquals(1, server.requestCount)
+        }
+
+    @Test
+    fun `a completion stopped by the provider's filter is a content block, not an empty reply`() =
+        runBlocking {
+            server.enqueue(
+                MockResponse().setBody(
+                    """{"id":"g","provider":"Azure","choices":[{"finish_reason":"content_filter","message":{"role":"assistant","content":""}}]}""",
+                ),
+            )
+
+            val error = runCatching { chat() }.exceptionOrNull() as OpenRouterContentBlockedException
+
+            assertEquals(AiContentBlock("openai/gpt-x", "Azure", AiModelRole.TEXT), error.block)
+        }
+
+    @Test
+    fun `other failures name the model, the provider and the provider's own error`() =
+        runBlocking {
+            server.enqueue(
+                MockResponse()
+                    .setResponseCode(502)
+                    .setBody(
+                        """{"error":{"message":"Provider returned error","metadata":{"provider_name":"Fireworks","raw":"upstream exploded"}}}""",
+                    ),
+            )
+
+            val error = runCatching { chat() }.exceptionOrNull() as OpenRouterException
+
+            assertEquals(
+                "OpenRouter request failed (HTTP 502, openai/gpt-x, provider Fireworks): Provider returned error: upstream exploded",
+                error.message,
+            )
+            assertEquals(502, error.httpCode)
+        }
+
+    @Test
+    fun `an image refused by a content policy is an image content block`() =
+        runBlocking {
+            server.enqueue(
+                MockResponse()
+                    .setResponseCode(400)
+                    .setBody("""{"error":{"message":"Your request was rejected as a result of our safety system."}}"""),
+            )
+
+            val error = runCatching { client.generateImage("key", "img/model", "p") }.exceptionOrNull() as OpenRouterContentBlockedException
+
+            assertEquals(AiContentBlock("img/model", null, AiModelRole.IMAGE), error.block)
+        }
 }
 
 class AiModelPresentationTest {

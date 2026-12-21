@@ -95,6 +95,8 @@ private class RepositoryAiControlsData(
 
     override fun aiSettings(): AiSettings = repository.aiSettings.get()
 
+    override suspend fun saveAiSettings(edit: (AiSettings) -> AiSettings) = repository.aiSettings.save(edit(repository.aiSettings.get()))
+
     override fun costs(storyId: String): AiCostLines {
         val ledger = repository.getAiUsageLedger()
         return AiCostLines(
