@@ -5,6 +5,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.advanceTimeBy
@@ -30,6 +31,12 @@ class NarrationPlacePoolTest {
         override val name: String = id.replaceFirstChar { it.uppercase() }
         var reachable = true
 
+        /** It accepts connections and never answers them. */
+        var hangs = false
+
+        /** How long it takes to answer a check. */
+        var connectMs = 0L
+
         /** The server answers but refuses the token: a problem waiting cannot fix. */
         var rejects = false
 
@@ -47,6 +54,8 @@ class NarrationPlacePoolTest {
 
         override suspend fun connect(checkMemory: Boolean) {
             connects++
+            if (hangs) awaitCancellation()
+            delay(connectMs)
             if (!reachable) throw NarrationServerProblem("Can't reach $name", transient = true)
             if (rejects) throw NarrationServerRejected("$name refused the token")
         }
@@ -449,5 +458,56 @@ class NarrationPlacePoolTest {
             speak(pool, 2, from = 1)
             assertNull(pool.speedPlace)
             assertTrue(pool.chapterSpeedMixed)
+        }
+
+    @Test
+    fun aHungComputerDoesNotHoldUpTheOthers() =
+        runTest {
+            val mac = FakePlace("mac").apply { hangs = true }
+            val bazzite = FakePlace("bazzite")
+            val pool = pool(mac, bazzite)
+            assertEquals(NarrationPlacePool.START_GRACE_MS, testScheduler.currentTime)
+            assertEquals("Bazzite", pool.locationName)
+
+            speak(pool, 2)
+            assertEquals(2, bazzite.spoken.size)
+
+            // Its checks give up too, so it still rejoins once it recovers.
+            mac.hangs = false
+            advanceTimeBy(NarrationPlacePool.CHECK_LIMIT_MS + NarrationPlacePool.PROBE_FIRST_MS + 1)
+            runCurrent()
+            assertEquals("Mac + Bazzite", pool.locationName)
+        }
+
+    @Test
+    fun aSlowComputerJoinsAsSoonAsItAnswers() =
+        runTest {
+            val mac = FakePlace("mac").apply { connectMs = 5_000 }
+            val pool = pool(mac, FakePlace("bazzite"))
+            assertEquals("Bazzite", pool.locationName)
+
+            advanceTimeBy(5_001)
+            runCurrent()
+            assertEquals("Mac + Bazzite", pool.locationName)
+        }
+
+    @Test
+    fun generationDoesNotWaitWhenEveryComputerAnswersQuickly() =
+        runTest {
+            val mac = FakePlace("mac").apply { connectMs = 300 }
+            val pool = pool(mac, FakePlace("bazzite"))
+            assertEquals(300L, testScheduler.currentTime)
+            assertEquals("Mac + Bazzite", pool.locationName)
+        }
+
+    @Test
+    fun thisPhoneStandsInSoonWhenTheOnlyComputerHangs() =
+        runTest {
+            val mac = FakePlace("mac").apply { hangs = true }
+            val pool = pool(mac, phone = { FakePhone(voice) })
+            assertEquals(NarrationPlacePool.CHECK_LIMIT_MS, testScheduler.currentTime)
+
+            pool.synthesize("On the phone.", output)
+            assertEquals(NarrationPlacePool.PHONE_NAME, pool.locationName)
         }
 }

@@ -117,6 +117,9 @@ instead of the phone. The app writes the clips into the same chapter packs, so p
 - This phone never generates beside the computers. It is about 4x slower, and in-order writing would
   make the computers wait for it. With computers chosen, its chip means "stand in while none can
   generate".
+- Generation starts soon after the first computer answers (`START_GRACE_MS`); the others join when they do.
+  Every check gives up after `CHECK_LIMIT_MS`, so `/v1/info` and `/v1/status` must answer without waiting
+  for a model to load.
 - When no computer can be reached, wait and retry, up to `MAX_UNREACHABLE_WAIT_MS`, then pause. A few
   seconds between two Wi-Fi networks must not need Resume, and a phone that left home must not stay
   awake polling. Reasons waiting cannot fix (wrong token, wrong model, stopped too long for memory)

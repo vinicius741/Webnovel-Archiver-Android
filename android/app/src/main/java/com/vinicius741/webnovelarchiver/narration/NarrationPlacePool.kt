@@ -2,11 +2,11 @@ package com.vinicius741.webnovelarchiver.narration
 
 import com.vinicius741.webnovelarchiver.tts.TtsPcmClip
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.async
-import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
@@ -14,6 +14,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.joinAll
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -332,9 +333,11 @@ internal class NarrationPlacePool private constructor(
         problem: NarrationServerProblem,
     ) = synchronized(lock) { if (seat.state != State.DOWN) markDown(seat, problem) }
 
+    /** [checkNow] skips the wait before the first probe, for a computer that may still be about to answer. */
     private fun markDown(
         seat: Seat,
         problem: NarrationServerProblem,
+        checkNow: Boolean = false,
     ) {
         seat.state = State.DOWN
         seat.problem = problem
@@ -349,7 +352,7 @@ internal class NarrationPlacePool private constructor(
                 out.probe = probes.launch { probe(out) }
             }
         } else if (seat.probe?.isActive != true) {
-            seat.probe = probes.launch { probe(seat) }
+            seat.probe = probes.launch { probe(seat, checkNow) }
         }
         changed()
     }
@@ -366,16 +369,18 @@ internal class NarrationPlacePool private constructor(
 
     /** Checks a computer that is out, less and less often, until it can generate again. */
     @Suppress("TooGenericExceptionCaught") // Runs on its own scope: anything a connection throws must not crash the app.
-    private suspend fun probe(seat: Seat) {
+    private suspend fun probe(
+        seat: Seat,
+        checkNow: Boolean = false,
+    ) {
         var attempt = 0
+        var waits = !checkNow
         while (true) {
-            delay(synchronized(lock) { probeWait(attempt++) })
+            if (waits) delay(synchronized(lock) { probeWait(attempt++) })
+            waits = true
             val problem =
                 try {
-                    seat.place.connect(checkMemory = true)
-                    null
-                } catch (problem: NarrationServerProblem) {
-                    problem
+                    check(seat.place, checkMemory = true)
                 } catch (cancelled: CancellationException) {
                     throw cancelled
                 } catch (error: Exception) {
@@ -482,12 +487,22 @@ internal class NarrationPlacePool private constructor(
         const val RECONNECT_MAX_MS = 30_000L
         private const val MAX_PROBE_DOUBLINGS = 10
 
+        /**
+         * How long a computer gets to answer a check, on all its addresses together. Checks load no
+         * model, so one that accepts the connection and then says nothing is hung; without this limit it
+         * holds the check for the three minutes a sentence may take.
+         */
+        const val CHECK_LIMIT_MS = 15_000L
+
+        /** Once one computer is ready, how long the others get before generation starts without them. */
+        const val START_GRACE_MS = 2_000L
+
         /** Every computer is full: a release wakes the wait sooner. */
         private const val FULL_WAIT_MS = 60_000L
 
         /**
-         * Connects to every place at once. Those that answer start generating; the rest are probed in
-         * the background. When none can be reached, generation waits for one as it does mid-chapter.
+         * Connects to every place at once and starts soon after the first one answers; the rest are
+         * probed in the background and join when they do. When none can be reached, generation waits for one as it does mid-chapter.
          * Throws when none answers for a reason waiting cannot fix and there is no [phone] to fall back on.
          */
         @Suppress("TooGenericExceptionCaught") // Any failure closes the places.
@@ -500,7 +515,7 @@ internal class NarrationPlacePool private constructor(
             scope: CoroutineScope,
             now: () -> Long = System::currentTimeMillis,
         ): NarrationPlacePool {
-            val problems =
+            val checks =
                 try {
                     connectAll(places)
                 } catch (failure: Throwable) {
@@ -508,6 +523,7 @@ internal class NarrationPlacePool private constructor(
                     places.forEach(NarrationPlace::close)
                     throw failure
                 }
+            val problems = checks.map { it.problem }
             if (phone == null && problems.all { it != null }) {
                 val failure =
                     NarrationServerPlanning.poolFailure(
@@ -523,25 +539,62 @@ internal class NarrationPlacePool private constructor(
             }
             return NarrationPlacePool(voice, voiceKey, location, places, phone, scope, now).apply {
                 synchronized(lock) {
-                    seats.zip(problems).forEach { (seat, problem) -> if (problem != null) markDown(seat, problem) }
+                    seats.zip(checks).forEach { (seat, check) ->
+                        check.problem?.let { markDown(seat, it, checkNow = check.unfinished) }
+                    }
                 }
             }
         }
 
-        /** Each place's problem, or null where it connected. */
-        private suspend fun connectAll(places: List<NarrationPlace>): List<NarrationServerProblem?> =
+        private class FirstCheck(
+            /** Null when the computer connected. */
+            val problem: NarrationServerProblem?,
+            /** Generation started before this computer answered. */
+            val unfinished: Boolean = false,
+        )
+
+        /** Checks every place at once, until all answered or, once one is ready, [START_GRACE_MS] passed. */
+        private suspend fun connectAll(places: List<NarrationPlace>): List<FirstCheck> =
             coroutineScope {
-                places
-                    .map { place ->
-                        async {
-                            try {
-                                place.connect(checkMemory = false)
-                                null
-                            } catch (problem: NarrationServerProblem) {
-                                problem
-                            }
-                        }
-                    }.awaitAll()
+                val decided = CompletableDeferred<Unit>()
+                val checks =
+                    places.map { place ->
+                        async { check(place, checkMemory = false).also { if (it == null) decided.complete(Unit) } }
+                    }
+                launch {
+                    checks.joinAll()
+                    decided.complete(Unit)
+                }
+                decided.await()
+                withTimeoutOrNull(START_GRACE_MS) { checks.joinAll() }
+                places.zip(checks).map { (place, check) ->
+                    if (check.isCompleted) {
+                        FirstCheck(check.await())
+                    } else {
+                        check.cancel()
+                        FirstCheck(noAnswer(place), unfinished = true)
+                    }
+                }
             }
+
+        /** Connects [place] within [CHECK_LIMIT_MS]; its problem, or null when it can generate. */
+        private suspend fun check(
+            place: NarrationPlace,
+            checkMemory: Boolean,
+        ): NarrationServerProblem? {
+            var problem: NarrationServerProblem? = noAnswer(place)
+            withTimeoutOrNull(CHECK_LIMIT_MS) {
+                problem =
+                    try {
+                        place.connect(checkMemory)
+                        null
+                    } catch (failed: NarrationServerProblem) {
+                        failed
+                    }
+            }
+            return problem
+        }
+
+        private fun noAnswer(place: NarrationPlace) = NarrationServerProblem("${place.name} did not answer in time", transient = true)
     }
 }
