@@ -11,6 +11,7 @@ import android.content.pm.ServiceInfo
 import android.os.Build
 import android.os.IBinder
 import android.os.PowerManager
+import android.os.SystemClock
 import androidx.core.app.NotificationCompat
 import androidx.core.app.NotificationManagerCompat
 import androidx.core.app.ServiceCompat
@@ -21,10 +22,13 @@ import com.vinicius741.webnovelarchiver.app.openAppPendingIntent
 import com.vinicius741.webnovelarchiver.navigation.AppRoute
 import com.vinicius741.webnovelarchiver.notification.AppNotificationCategory
 import com.vinicius741.webnovelarchiver.notification.AppNotificationChannels
+import com.vinicius741.webnovelarchiver.notification.NotificationThrottle
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.launch
 import timber.log.Timber
@@ -41,19 +45,26 @@ class NarrationForegroundService : Service() {
     private var foregroundStarted = false
     private var latestStartId = 0
     private var wakeLock: PowerManager.WakeLock? = null
+    private var wakeLockRenewedAt = 0L
+    private val throttle = NotificationThrottle()
     private val coordinator get() = appContainer.narration
 
     override fun onCreate() {
         super.onCreate()
         AppNotificationChannels.ensureCreated(this)
         serviceScope.launch {
-            combine(coordinator.queueState, coordinator.progress) { _, progress -> progress }.collect { progress ->
-                if (!foregroundStarted) return@collect
+            // Latest: a newer update replaces one still waiting its turn, and stopping never waits.
+            combine(coordinator.queueState, coordinator.progress) { _, progress -> progress }.collectLatest { progress ->
+                if (!foregroundStarted) return@collectLatest
                 if (!coordinator.hasRunnableWork() && progress == null) {
                     stopNow()
                 } else {
                     refreshWakeLock()
-                    post(notification(progress))
+                    delay(throttle.waitMs(urgentKey(progress)))
+                    if (foregroundStarted) {
+                        post(notification(progress))
+                        throttle.posted(urgentKey(progress))
+                    }
                 }
             }
         }
@@ -91,18 +102,25 @@ class NarrationForegroundService : Service() {
         val type = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE else 0
         ServiceCompat.startForeground(this, NOTIFICATION_ID, notification, type)
         foregroundStarted = true
+        throttle.posted(urgentKey(coordinator.progress.value))
         coordinator.setGenerationAllowed(true)
         refreshWakeLock()
     }
 
-    /** Held in hour-long leases renewed on every progress update, so a stuck service cannot hold it forever. */
+    /**
+     * Held in hour-long leases renewed by progress updates, so a stuck service cannot hold it
+     * forever. Progress comes with every sentence, so a fresh lease is left alone.
+     */
     private fun refreshWakeLock() {
+        val now = SystemClock.elapsedRealtime()
+        if (wakeLock?.isHeld == true && now - wakeLockRenewedAt < WAKE_LOCK_RENEW_MS) return
         val lock =
             wakeLock ?: (getSystemService(Context.POWER_SERVICE) as PowerManager)
                 .newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "WebnovelArchiver:narration")
                 .apply { setReferenceCounted(false) }
                 .also { wakeLock = it }
         lock.acquire(WAKE_LOCK_LEASE_MS)
+        wakeLockRenewedAt = now
     }
 
     private fun releaseWakeLock() {
@@ -129,10 +147,20 @@ class NarrationForegroundService : Service() {
         runCatching { NotificationManagerCompat.from(this).notify(NOTIFICATION_ID, notification) }
     }
 
+    private fun queuedJobs(): Int =
+        coordinator.queueState.value.jobs
+            .count { it.state == NarrationJobState.QUEUED }
+
+    /** What the user should see change at once; the percentage and time left can wait a moment. */
+    private fun urgentKey(progress: NarrationProgress?): List<Any?> =
+        if (progress == null) {
+            listOf(queuedJobs())
+        } else {
+            listOf(progress.job?.id, progress.preparing, progress.waitingFor != null, progress.queuedAfter)
+        }
+
     private fun notification(progress: NarrationProgress?): Notification {
-        val queued =
-            coordinator.queueState.value.jobs
-                .count { it.state == NarrationJobState.QUEUED }
+        val queued = queuedJobs()
         val title = if (progress == null) "Preparing to generate audio" else "Generating audio · ${progress.storyTitle}"
         val text =
             if (progress == null) {
@@ -179,6 +207,7 @@ class NarrationForegroundService : Service() {
         private const val PAUSE_REQUEST_CODE = 24
         private const val PERCENT = 100
         private const val WAKE_LOCK_LEASE_MS = 60L * 60L * 1000L
+        private const val WAKE_LOCK_RENEW_MS = 10L * 60L * 1000L
         const val ACTION_START = "com.vinicius741.webnovelarchiver.narration.START"
         const val ACTION_PAUSE = "com.vinicius741.webnovelarchiver.narration.PAUSE"
 

@@ -132,6 +132,57 @@ class TtsPcmPlayerDeviceTest {
     }
 
     @Test
+    fun commandsInterruptTheLongSleep() {
+        val player = TtsPcmPlayer().apply { listener = Events() }
+        player.start(Feed(listOf(60_000L)), 0, 0L, 1f, playWhenReady = true)
+        // Mid-sentence with a full buffer, the writer now sleeps for seconds.
+        waitUntil { player.position().offsetMs > 2_000L }
+        player.pause()
+        SystemClock.sleep(400L)
+        val held = player.position().offsetMs
+        // Long enough for the paused writer to sleep until the next command.
+        SystemClock.sleep(1_500L)
+        assertEquals(held, player.position().offsetMs)
+        player.play()
+        val resumedAt = SystemClock.elapsedRealtime()
+        waitUntil { player.position().offsetMs > held + 100L }
+        val resumeMs = SystemClock.elapsedRealtime() - resumedAt
+        player.setRate(2f)
+        SystemClock.sleep(500L)
+        val from = player.position().offsetMs
+        SystemClock.sleep(1_000L)
+        val movedMs = player.position().offsetMs - from
+        player.seek(0, 30_000L)
+        waitUntil { player.position().offsetMs > 30_100L }
+        player.release()
+        assertTrue("resumed after $resumeMs ms", resumeMs < 1_000L)
+        assertTrue("moved $movedMs ms in one second at 2x", movedMs in 1_600L..2_400L)
+    }
+
+    @Test
+    fun itemsStartOnTimeWithADeepBuffer() {
+        val startedAt = mutableMapOf<Int, Long>()
+        val player =
+            TtsPcmPlayer().apply {
+                listener =
+                    object : TtsPcmPlayer.Listener {
+                        override fun onItemStarted(item: Int) {
+                            synchronized(startedAt) { startedAt[item] = SystemClock.elapsedRealtime() }
+                        }
+
+                        override fun onEnded() = Unit
+
+                        override fun onFailed(error: Throwable) = throw AssertionError(error)
+                    }
+            }
+        player.start(Feed(listOf(1_000L, 200L, 5_000L, 200L, 1_000L)), 0, 0L, 1f, playWhenReady = true)
+        waitUntil { synchronized(startedAt) { 4 in startedAt } }
+        player.release()
+        val sentence = synchronized(startedAt) { startedAt.getValue(3) - startedAt.getValue(2) }
+        assertTrue("a 5000 ms sentence lasted $sentence ms", sentence in 4_800L..5_250L)
+    }
+
+    @Test
     fun seekMovesToTheOffsetEvenWhilePaused() {
         val player = TtsPcmPlayer().apply { listener = Events() }
         player.start(Feed(listOf(20_000L, 100L, 20_000L)), 0, 0L, 1f, playWhenReady = false)

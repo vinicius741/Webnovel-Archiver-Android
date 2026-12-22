@@ -13,6 +13,7 @@ Also covers `feature/narration/`, `feature/details/ChapterAudio.kt` and `scripts
 - Every listen entry point goes through `ListenStarts.playIfGenerated`. The story page's Listen button resumes the story's listening place, never the bookmark's chapter (unless the story has no place).
 - A start away from the saved place records that place in history first (`TtsPositionPlanning.historyForStart`).
 - New audio deletes wait behind the Undo bar (`ui/UndoBar.kt`) before removing anything.
+- Battery: progress notifications, here and in `download/`, go through `NotificationThrottle`. Put what the user must see at once in its urgent key.
 - Listen screen: only a `ListenBuildKey` change rebuilds it. Progress ticks patch views in place. Keep live-only fields out of the key.
 
 ## Narration server

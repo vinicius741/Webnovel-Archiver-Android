@@ -9,7 +9,7 @@ Also covers `feature/player/` and `feature/reader/`. Generated chapter audio: `n
   - sends anchorless places saved under an older version through `TtsTextPreparation.legacyChunkTexts`, which is the version-1 numbering. Before a bump, make `TtsPositionPlanning.resolve` remap each older version with its own numbering, or those places land on the wrong sentence.
   - Places with an anchor resolve by text and need nothing.
 - `TtsSessionStore` throttles plain forward progress (`PROGRESS_INTERVAL_MS` is the most a process death loses). Pause, stop and finish must still write at once.
-- Battery: `TtsPcmPlayer` sleeps until its next event instead of polling, and the notification re-posts only when `TtsNotificationManager.contentKey` changes. Keep both.
+- Battery: `TtsPcmPlayer` sleeps until its next event instead of polling, sleeps until a command while paused, and the notification re-posts only when `TtsNotificationManager.contentKey` changes. The Reader scrolls only when the spoken sentence nears the screen edge, not on every sentence. Keep all of these.
 - Kokoro v0.19 is retired, not removed: it is not offered and its settings move to v1.0, but its packs still play and the servers still run it.
 - The Phonon native library (`libptts_ffi.so`) is rebuilt with `scripts/phonon/build-android-lib.sh`.
 - When the computers generate, a built-in model needs no download on the phone. Live speech (`LiveTtsOutput`) then uses the phone's engine (`TtsEnginePlanning.standIn`); the Listening sample generates on the computers and never borrows that voice.

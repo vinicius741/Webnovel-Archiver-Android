@@ -14,6 +14,12 @@ internal enum class ReadAlongScroll(
 
     /** Scroll only when the sentence is off screen: the page's own once-a-second check. */
     IF_OFF_SCREEN(3),
+
+    /**
+     * Scroll only when the sentence is outside the comfortable part of the screen, then far enough
+     * that the next several fit too. Every scroll redraws the page for a third of a second.
+     */
+    IF_UNCOMFORTABLE(4),
 }
 
 /**
@@ -59,14 +65,15 @@ internal object ReadAlongPlanning {
 
     fun afterFollow(state: ReadAlongState): ReadAlongState = state.copy(following = true)
 
-    /** A new sentence, or following turned back on, brings the sentence into view. */
+    /** The next sentence scrolls only once it nears the edge; turning following back on always centres it. */
     fun scroll(
         before: ReadAlongState,
         after: ReadAlongState,
     ): ReadAlongScroll =
         when {
             after.sentence < 0 || !after.following -> ReadAlongScroll.NONE
-            !before.following || before.sentence != after.sentence -> ReadAlongScroll.SMOOTH
+            !before.following -> ReadAlongScroll.SMOOTH
+            before.sentence != after.sentence -> ReadAlongScroll.IF_UNCOMFORTABLE
             else -> ReadAlongScroll.NONE
         }
 

@@ -30,8 +30,9 @@ internal object ReaderReadAlongScript {
         <script>
         (function() {
             var SCROLL_NONE = ${ReadAlongScroll.NONE.code}, SCROLL_INSTANT = ${ReadAlongScroll.INSTANT.code}, SCROLL_IF_OFF_SCREEN = ${ReadAlongScroll.IF_OFF_SCREEN.code};
+            var SCROLL_IF_UNCOMFORTABLE = ${ReadAlongScroll.IF_UNCOMFORTABLE.code};
             var reader = window.$PAGE_OBJECT = {};
-            var active = -1;
+            var active = -1, activeNodes = [];
 
             function bridge() {
                 return window.$BRIDGE || null;
@@ -55,8 +56,12 @@ internal object ReaderReadAlongScript {
                 var box = sentenceBox(sentence, nodes);
                 var height = window.innerHeight;
                 if (scroll === SCROLL_IF_OFF_SCREEN && box.top >= 0 && box.bottom <= height) return;
+                if (scroll === SCROLL_IF_UNCOMFORTABLE && box.top >= height * 0.1 && box.bottom <= height * 0.8) return;
                 // Centre the sentence; one taller than most of the screen starts near the top instead.
-                var delta = box.bottom - box.top > height * 0.7 ? box.top - height * 0.15 : (box.top + box.bottom - height) / 2;
+                // Reading on starts high, so the page then rests while the next sentences are read.
+                var delta = (box.top + box.bottom - height) / 2;
+                if (box.bottom - box.top > height * 0.7) delta = box.top - height * 0.15;
+                else if (scroll === SCROLL_IF_UNCOMFORTABLE) delta = box.top - height * 0.2;
                 if (Math.abs(delta) < 4) return;
                 var target = Math.max(0, window.scrollY + delta);
                 var instant = scroll === SCROLL_INSTANT || Math.abs(delta) > height * 2;
@@ -65,13 +70,13 @@ internal object ReaderReadAlongScript {
             reader.render = function(sentence, scroll) {
                 try {
                     if (sentence !== active) {
-                        document.querySelectorAll('.tts-active').forEach(function(node) { node.classList.remove('tts-active'); });
+                        activeNodes.forEach(function(node) { node.classList.remove('tts-active'); });
                         active = sentence;
-                        if (active >= 0) sentenceNodes(active).forEach(function(node) { node.classList.add('tts-active'); });
+                        activeNodes = active >= 0 ? sentenceNodes(active) : [];
+                        activeNodes.forEach(function(node) { node.classList.add('tts-active'); });
                     }
                     if (active < 0 || scroll === SCROLL_NONE) return;
-                    var nodes = sentenceNodes(active);
-                    if (nodes.length > 0) bringIntoView(active, nodes, scroll);
+                    if (activeNodes.length > 0) bringIntoView(active, activeNodes, scroll);
                 } catch (e) { /* a broken highlight must not break the page */ }
             };
             function sync(scroll) {
@@ -88,12 +93,17 @@ internal object ReaderReadAlongScript {
             };
 
             sync(SCROLL_INSTANT);
+            // The check runs only while the page can be seen, so a hidden page wakes nothing.
+            var check = null;
+            function watch() {
+                if (check !== null) clearInterval(check);
+                check = document.hidden ? null : setInterval(function() { sync(SCROLL_IF_OFF_SCREEN); }, 1000);
+            }
+            watch();
             document.addEventListener('visibilitychange', function() {
+                watch();
                 if (!document.hidden) sync(SCROLL_IF_OFF_SCREEN);
             });
-            setInterval(function() {
-                if (!document.hidden) sync(SCROLL_IF_OFF_SCREEN);
-            }, 1000);
 
             // Double-tap a sentence to read aloud from it.
             function sentenceAt(target) {

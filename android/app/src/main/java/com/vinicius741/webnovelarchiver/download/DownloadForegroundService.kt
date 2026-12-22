@@ -22,6 +22,7 @@ import com.vinicius741.webnovelarchiver.feature.browser.CloudflareSolveActivity
 import com.vinicius741.webnovelarchiver.navigation.AppRoute
 import com.vinicius741.webnovelarchiver.notification.AppNotificationCategory
 import com.vinicius741.webnovelarchiver.notification.AppNotificationChannels
+import com.vinicius741.webnovelarchiver.notification.NotificationThrottle
 import com.vinicius741.webnovelarchiver.source.SourceRegistry
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
@@ -41,6 +42,12 @@ class DownloadForegroundService : Service() {
     private var latestStartId = 0
     private var destroyed = false
     private val mainHandler = Handler(Looper.getMainLooper())
+    private val throttle = NotificationThrottle()
+    private var waitingProgress: DownloadProgress? = null
+    private val postWaiting = Runnable { waitingProgress?.takeIf { foregroundStarted }?.let(::postProgress) }
+
+    /** False once the verification prompt is known to be gone, so progress need not cancel it again. */
+    private var blockedPromptMayShow = true
     private val serviceScope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
 
     override fun onCreate() {
@@ -53,7 +60,8 @@ class DownloadForegroundService : Service() {
         val container = appContainer
         engine = DownloadEngine(container.repository, container.network, container.downloadPacer, time = container.time)
         engine.onProgress = { progress -> mainHandler.post { if (!destroyed) updateNotification(progress) } }
-        engine.onSourceBlocked = { _, url -> showSourceBlockedNotification(url) }
+        // Through the main thread like progress, so posting and cancelling the prompt keep their order.
+        engine.onSourceBlocked = { _, url -> mainHandler.post { if (!destroyed) showSourceBlockedNotification(url) } }
         engine.onNoticeMarkerMissing = ::showNoticeMarkerMissingNotification
         AppNotificationChannels.ensureCreated(this)
     }
@@ -166,14 +174,27 @@ class DownloadForegroundService : Service() {
         if (foregroundStarted) return
         startForeground(NOTIFICATION_ID, buildNotification(progress))
         foregroundStarted = true
+        // A new run: nothing left waiting from the last one may show, and its first real progress shows at once.
+        mainHandler.removeCallbacks(postWaiting)
+        waitingProgress = null
+        throttle.reset()
     }
 
-    private fun updateNotification(progress: DownloadProgress) {
-        if (!foregroundStarted) {
-            startForegroundIfNeeded(progress)
-            return
+    /** Posts now or when the throttle allows it; a newer update replaces the one waiting. */
+    private fun showProgress(progress: DownloadProgress) {
+        mainHandler.removeCallbacks(postWaiting)
+        val waitMs = throttle.waitMs(progress.urgentKey())
+        if (waitMs == 0L) {
+            postProgress(progress)
+        } else {
+            waitingProgress = progress
+            mainHandler.postDelayed(postWaiting, waitMs)
         }
+    }
 
+    private fun postProgress(progress: DownloadProgress) {
+        waitingProgress = null
+        throttle.posted(progress.urgentKey())
         if (
             Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU ||
             ContextCompat.checkSelfPermission(this, Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED
@@ -182,12 +203,25 @@ class DownloadForegroundService : Service() {
                 NotificationManagerCompat.from(this).notify(NOTIFICATION_ID, buildNotification(progress))
             }
         }
+    }
+
+    private fun updateNotification(progress: DownloadProgress) {
+        if (!foregroundStarted) {
+            startForegroundIfNeeded(progress)
+            return
+        }
+
+        showProgress(progress)
         // The manual circuit closed and the blocked job(s) were retried or cleared: drop the
         // verification prompt so it cannot outlive the state it describes. The reverse state —
         // circuit open but only pending jobs (after a retry or a restart into persisted circuit
         // state) — never fires the mid-download blocked callback, so re-surface the prompt here.
         when {
-            progress.sourceBlocked == 0 && progress.blockedPending == 0 -> cancelSourceBlockedNotification()
+            progress.sourceBlocked == 0 && progress.blockedPending == 0 ->
+                if (blockedPromptMayShow) {
+                    blockedPromptMayShow = false
+                    cancelSourceBlockedNotification()
+                }
             progress.sourceBlocked == 0 && progress.blockedPending > 0 ->
                 progress.blockedPendingUrl?.let(::showSourceBlockedNotification)
         }
@@ -228,6 +262,7 @@ class DownloadForegroundService : Service() {
                 // circuit stays open across rechecks); never alert more than the first time.
                 .setOnlyAlertOnce(true)
                 .build()
+        blockedPromptMayShow = true
         runCatching {
             NotificationManagerCompat.from(this).notify(SOURCE_BLOCKED_NOTIFICATION_ID, notification)
         }.onFailure { Timber.w(it, "Could not post source-blocked notification") }
@@ -326,6 +361,10 @@ class DownloadForegroundService : Service() {
 // and sharing an id let these alerts replace (or cancel) the player's notification.
 private const val SOURCE_BLOCKED_NOTIFICATION_ID = 1007
 private const val NOTICE_MARKER_MISSING_NOTIFICATION_ID = 1008
+
+/** What the user should see change at once; the chapter counts and titles can wait a moment. */
+private fun DownloadProgress.urgentKey(): List<Any> =
+    listOf(unfinished == 0, total, failed, cancelled, paused, sourceBlocked, blockedPending)
 
 private fun Context.cancelSourceBlockedNotification() {
     runCatching { NotificationManagerCompat.from(this).cancel(SOURCE_BLOCKED_NOTIFICATION_ID) }

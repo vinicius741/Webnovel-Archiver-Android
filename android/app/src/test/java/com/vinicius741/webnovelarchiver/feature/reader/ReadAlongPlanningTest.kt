@@ -85,7 +85,8 @@ class ReadAlongPlanningTest {
         val at3 = ReadAlongState(snapshot(chunk = 3))
         val at4 = ReadAlongState(snapshot(chunk = 4))
 
-        assertEquals(ReadAlongScroll.SMOOTH, ReadAlongPlanning.scroll(at3, at4))
+        // Playing on leaves the page still while the sentence sits comfortably; returning always centres it.
+        assertEquals(ReadAlongScroll.IF_UNCOMFORTABLE, ReadAlongPlanning.scroll(at3, at4))
         assertEquals(ReadAlongScroll.NONE, ReadAlongPlanning.scroll(at3, at3.copy(snapshot = snapshot(chunk = 3, playing = false))))
         assertEquals(ReadAlongScroll.NONE, ReadAlongPlanning.scroll(at3, at4.copy(following = false)))
         assertEquals(ReadAlongScroll.SMOOTH, ReadAlongPlanning.scroll(at3.copy(following = false), at3))

@@ -118,7 +118,7 @@ internal class TtsPcmPlayer : TtsPlaybackControls {
         }
     }
 
-    /** Exact between the writer's wake-ups too, which can be a quarter second apart while playing. */
+    /** Exact between the writer's wake-ups too, which can be seconds apart while playing. */
     override fun position(): TtsTimelinePoint {
         val current = anchor
         if (current.contentPerMs <= 0f) return current.point
@@ -195,12 +195,15 @@ internal class TtsPcmPlayer : TtsPlaybackControls {
         private var lastHead = 0L
         private var lastHeadChangeAt = SystemClock.elapsedRealtime()
 
-        /** When the track's counter last moved; unlike [lastHeadChangeAt], not reset by play or pause. */
+        /** When the track's counter last moved; unlike [lastHeadChangeAt], play and pause clear it. */
         private var headAdvancedAt = 0L
         private var lastReportedItem = -1
         private val segments = ArrayList<Segment>()
         private var appliedPlaying = false
         private var appliedSpeed = 0f
+
+        /** The speed the track really plays at, which is not [appliedSpeed] when it refused the change. */
+        private var trackSpeed = 1f
         private var appliedVolume = -1f
 
         fun run() {
@@ -219,14 +222,16 @@ internal class TtsPcmPlayer : TtsPlaybackControls {
                 applyTrackState(shouldPlay, wantedSpeed, wantedVolume)
                 reportPosition(shouldPlay)
                 if (!moved) {
-                    // A long pause must not keep waking the CPU; any command interrupts this wait.
+                    // A pause or a finished chapter must not keep waking the CPU: it sleeps until a command.
                     // The counter settles just after a pause, so keep watching until it has.
                     val settled = SystemClock.elapsedRealtime() - lastHeadChangeAt > SETTLE_MS
                     val waitMs =
                         when {
                             shouldPlay && !endNotified -> playingWaitMs()
                             !settled -> PLAYING_POLL_MS
-                            else -> PAUSED_POLL_MS
+                            // Still waiting for a clip: keep asking, so resuming starts at once.
+                            queue.isEmpty() && contentEndFrames < 0L -> PAUSED_POLL_MS
+                            else -> UNTIL_COMMAND
                         }
                     synchronized(lock) {
                         // A command that landed since the state was read must not wait out the sleep.
@@ -243,17 +248,19 @@ internal class TtsPcmPlayer : TtsPlaybackControls {
          * milliseconds. Never longer than the buffer can cover, and short while waiting for a clip.
          */
         private fun playingWaitMs(): Long {
-            if (track == null || sampleRate <= 0) return PLAYING_POLL_MS
+            val active = track
+            if (active == null || sampleRate <= 0) return PLAYING_POLL_MS
             if (queue.isEmpty() && contentEndFrames < 0L) return PLAYING_POLL_MS
             // Starting, resuming or stalled: watch closely until the audio is moving.
-            if (SystemClock.elapsedRealtime() - headAdvancedAt > MAX_EXTRAPOLATION_MS) return PLAYING_POLL_MS
+            if (SystemClock.elapsedRealtime() - headAdvancedAt > STALLED_AFTER_MS) return PLAYING_POLL_MS
             return TtsPcmPlanning.playingWaitMs(
                 framesToBoundary = nextBoundaryAfter(lastHead)?.let { it - lastHead },
                 sampleRate = sampleRate,
-                speed = appliedSpeed,
+                speed = trackSpeed,
                 minMs = PLAYING_POLL_MS,
                 maxMs = MAX_PLAYING_WAIT_MS,
-                bufferMarginMs = TRACK_BUFFER_MS / 4,
+                // The system may grant a smaller buffer than asked for.
+                bufferMarginMs = minOf(TRACK_REFILL_MS, TtsPcmPlanning.framesToMs(active.bufferSizeInFrames / 2L, sampleRate)),
                 slackMs = BOUNDARY_SLACK_MS,
             )
         }
@@ -371,6 +378,7 @@ internal class TtsPcmPlayer : TtsPlaybackControls {
                 runCatching { active.playbackParams = PlaybackParams().allowDefaults().setSpeed(wantedSpeed).setPitch(1f) }
                     .onFailure { Timber.w(it, "TTS playback speed %s rejected", wantedSpeed) }
                 appliedSpeed = wantedSpeed
+                trackSpeed = runCatching { active.playbackParams.speed }.getOrDefault(wantedSpeed).takeIf { it > 0f } ?: wantedSpeed
             }
             if (wantedVolume != appliedVolume) {
                 active.setVolume(wantedVolume)
@@ -380,6 +388,8 @@ internal class TtsPcmPlayer : TtsPlaybackControls {
                 if (shouldPlay) active.play() else active.pause()
                 appliedPlaying = shouldPlay
                 lastHeadChangeAt = SystemClock.elapsedRealtime()
+                // Resumed audio takes a moment to move again: watch closely until it does, however short the pause.
+                headAdvancedAt = 0L
             }
         }
 
@@ -404,14 +414,14 @@ internal class TtsPcmPlayer : TtsPlaybackControls {
                 val frameInItem = segment.offsetFrames + ((head - segment.startFrame) * segment.contentPerFrame).toLong()
                 val point = TtsTimelinePoint(segment.item, TtsPcmPlanning.framesToMs(frameInItem, sampleRate))
                 // Carried forward between wake-ups only while the audio is audibly moving, and never into the next segment.
-                val moving = playing && appliedPlaying && now - headAdvancedAt < MAX_EXTRAPOLATION_MS
+                val moving = playing && appliedPlaying && now - headAdvancedAt < STALLED_AFTER_MS
                 val segmentEndFrames =
                     nextBoundaryAfter(head)?.let { segment.offsetFrames + ((it - segment.startFrame) * segment.contentPerFrame).toLong() }
                 anchor =
                     PositionAnchor(
                         point = point,
                         atMs = now,
-                        contentPerMs = if (moving) segment.contentPerFrame * appliedSpeed else 0f,
+                        contentPerMs = if (moving) segment.contentPerFrame * trackSpeed else 0f,
                         limitMs = segmentEndFrames?.let { TtsPcmPlanning.framesToMs(it, sampleRate) } ?: Long.MAX_VALUE,
                     )
                 if (segment.item != lastReportedItem) {
@@ -461,6 +471,9 @@ internal class TtsPcmPlayer : TtsPlaybackControls {
         const val PLAYING_POLL_MS = 20L
         const val BOUNDARY_SLACK_MS = 5L
         const val PAUSED_POLL_MS = 1_000L
+
+        /** `Object.wait(0)` has no timeout; every command notifies the lock. */
+        const val UNTIL_COMMAND = 0L
         const val SETTLE_MS = 300L
         const val CLIP_WAIT_MS = 40L
         const val WRITE_BLOCK_BYTES = 8_192
@@ -472,19 +485,26 @@ internal class TtsPcmPlayer : TtsPlaybackControls {
 
 /**
  * How much audio the track holds ahead. A deep buffer lets the writer sleep between items instead of
- * topping it up every 20 ms. Before Android 12 a track starts only once its buffer is full, so older
- * versions keep the short buffer to start quickly.
+ * topping it up all the time. Speed, volume, pause and seek act on the track itself, so depth does
+ * not delay them; only pauses already written keep the length of the old speed. Before Android 12 a
+ * track starts only once its buffer is full, so older versions keep the short buffer to start quickly.
  */
-private val TRACK_BUFFER_MS = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) 2_000L else 500L
+private val TRACK_BUFFER_MS = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) 8_000L else 500L
+
+/** How much of the buffer may play out before the writer tops it up; the rest covers a late wake-up. */
+private val TRACK_REFILL_MS = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) 4_000L else 125L
 
 /** Audio written before playback starts, as with the earlier half-second buffer. */
 private const val TRACK_START_MS = 500L
 
-/** The longest the writer sleeps while playing; a quarter of the buffer also bounds it, at the played speed. */
-private const val MAX_PLAYING_WAIT_MS = 250L
+/** The longest the writer sleeps while playing; [TRACK_REFILL_MS] also bounds it, at the played speed. */
+private const val MAX_PLAYING_WAIT_MS = 2_500L
 
-/** How far [TtsPcmPlayer.position] carries a reading forward, so a stalled track cannot run away. */
-private const val MAX_EXTRAPOLATION_MS = 2 * MAX_PLAYING_WAIT_MS
+/** A counter that has not moved for this long, read right after waking, means the audio is not moving. */
+private const val STALLED_AFTER_MS = 500L
+
+/** How far [TtsPcmPlayer.position] carries a reading forward: past the longest sleep, but not without end. */
+private const val MAX_EXTRAPOLATION_MS = MAX_PLAYING_WAIT_MS + 500L
 
 /** Frames the track needs before it starts; short content is padded past it so its tail plays. */
 private fun startThresholdFrames(track: AudioTrack): Int =

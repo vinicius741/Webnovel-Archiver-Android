@@ -192,6 +192,15 @@ class TtsPcmPlanningTest {
     }
 
     @Test
+    fun aDeepBufferLetsAPlayingWriterSleepForSeconds() {
+        fun wait(speed: Float) =
+            TtsPcmPlanning.playingWaitMs(null, 24_000, speed, minMs = 20L, maxMs = 2_500L, bufferMarginMs = 4_000L, slackMs = 5L)
+        assertEquals(2_500L, wait(1f))
+        assertEquals(2_000L, wait(2f))
+        assertEquals(1_333L, wait(3f))
+    }
+
+    @Test
     fun extrapolatedPositionMovesWithTheAudioButStopsAtTheSegmentAndTheHorizon() {
         assertEquals(1_000L, TtsPcmPlanning.extrapolateMs(1_000L, 5_000L, 5_200L, 0f, Long.MAX_VALUE, 500L))
         assertEquals(1_400L, TtsPcmPlanning.extrapolateMs(1_000L, 5_000L, 5_200L, 2f, Long.MAX_VALUE, 500L))
