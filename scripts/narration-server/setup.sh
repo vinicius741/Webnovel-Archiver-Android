@@ -66,8 +66,7 @@ TheThingUnderTheStairs:GXaSqMEmOg12OIYb:bfa37bac98aefbb9de80f792c47d01a0f9e3b94e
 VyrmathraxTheAncient:xO8xQo3BrB8FuI6J:63ab4b15427844a804480a1603774262e8903dee33cb279e2749860dbfaedd10"
 # The sherpa-onnx the app ships (android/app/build.gradle), so clips match the phone's.
 SHERPA_VERSION=1.12.21
-# Kokoro v1.0's fast path: OpenVINO's libraries (macOS), and the packages split_kokoro.py needs.
-OPENVINO_VERSION=2026.4.1
+# The packages split_kokoro.py needs, for Kokoro v1.0's fast path.
 ONNX_VERSION=1.23.2
 NUMPY_VERSION=2.5.5
 LABEL=com.webnovelarchiver.narration-server
@@ -175,47 +174,28 @@ sherpa_model "$MODEL" "330 MB"
 sherpa_model "$MODEL_V1" "350 MB"
 
 # --- Kokoro v1.0's fast path (optional) -------------------------------------------------------------
-# Where the processor has a fast reduced precision, the server runs Kokoro v1.0's generator with code
-# made for it (src/fast.rs). split_kokoro.py cuts the model for that, into the model's fast/ folder:
-# - native (AVX-512 BF16 on x86-64): the server's own generator, about three times as fast.
-# - f16 (Apple silicon): OpenVINO, 45% faster, which also needs its libraries in lib/openvino.
+# On processors with AVX-512 BF16 and on Apple silicon, the server runs Kokoro v1.0's generator with
+# its own code (src/fast.rs). split_kokoro.py cuts the model for that, into the model's fast/ folder.
 # The Python packages go into a temporary folder with uv (itself too, when the machine has none).
 # If a step fails, the server keeps the normal path.
 fast_path() {
-  local model="$DATA/models/$MODEL_V1" libs="$DATA/lib/openvino" stamp uv site
-  local packages=("onnx==$ONNX_VERSION" "numpy==$NUMPY_VERSION")
-  stamp="$(sed -n 's/^FORMAT = "\(.*\)"$/\1/p' "$HERE/split_kokoro.py") $FAST_PATH $(wc -c < "$model/model.onnx" | tr -d ' ')"
-  if [ "$(cat "$model/fast/format" 2>/dev/null)" = "$stamp" ]; then
-    if [ "$FAST_PATH" = native ] || [ "$(cat "$libs/VERSION" 2>/dev/null)" = "$OPENVINO_VERSION" ]; then return 0; fi
+  local model="$DATA/models/$MODEL_V1" stamp uv
+  stamp="$(sed -n 's/^FORMAT = "\(.*\)"$/\1/p' "$HERE/split_kokoro.py") $(wc -c < "$model/model.onnx" | tr -d ' ')"
+  if [ "$(cat "$model/fast/format" 2>/dev/null)" != "$stamp" ]; then
+    echo "Setting up Kokoro v1.0's fast path..."
+    FAST_WORK="$(mktemp -d)"
+    trap 'rm -rf "${WORK:-}" "${FAST_WORK:-}"' EXIT
+    prepare_python "$FAST_WORK" || return 1
+    "$uv" pip install --quiet --python "$FAST_WORK/venv/bin/python" "onnx==$ONNX_VERSION" "numpy==$NUMPY_VERSION" || return 1
+    "$FAST_WORK/venv/bin/python" "$HERE/split_kokoro.py" "$model/model.onnx" "$model/fast" || return 1
   fi
-  echo "Setting up Kokoro v1.0's fast path ($FAST_PATH)..."
-  FAST_WORK="$(mktemp -d)"
-  trap 'rm -rf "${WORK:-}" "${FAST_WORK:-}"' EXIT
-  prepare_python "$FAST_WORK" || return 1
-  if [ "$FAST_PATH" != native ]; then packages+=("openvino==$OPENVINO_VERSION"); fi
-  "$uv" pip install --quiet --python "$FAST_WORK/venv/bin/python" "${packages[@]}" || return 1
-  if [ "$FAST_PATH" != native ]; then
-    # Only the C API, the runtime, its CPU plugin, the ONNX reader and the threading library.
-    site="$(echo "$FAST_WORK"/venv/lib/python3.12/site-packages/openvino/libs)"
-    rm -rf "$libs.new"
-    mkdir -p "$libs.new" || return 1
-    cp -P "$site"/libopenvino.* "$site"/libopenvino_c.* "$site"/libopenvino_*cpu_plugin* \
-      "$site"/libopenvino_onnx_frontend* "$site"/libtbb* "$libs.new/" || return 1
-    cp -P "$site"/libhwloc* "$libs.new/" 2>/dev/null || true
-    # The name the server opens, whatever version suffix the release carries.
-    (cd "$libs.new" && ln -sf "$(ls libopenvino_c.* | head -1)" libopenvino_c.dylib) || return 1
-    rm -rf "$libs"
-    mv "$libs.new" "$libs" || return 1
-  fi
-  "$FAST_WORK/venv/bin/python" "$HERE/split_kokoro.py" "$model/model.onnx" "$model/fast" "$FAST_PATH" || return 1
-  # An earlier version ran the generator in OpenVINO on x86-64 too.
-  if [ "$FAST_PATH" = native ]; then rm -rf "$libs"; else echo "$OPENVINO_VERSION" > "$libs/VERSION"; fi
+  # Earlier versions ran the generator in OpenVINO.
+  rm -rf "$DATA/lib/openvino"
 }
-# What the model is split for, as fast::Options::detect expects it; empty where there is no fast path.
 FAST_PATH=""
 case "$OS-$(uname -m)" in
-  linux-x86_64) if grep -qw avx512_bf16 /proc/cpuinfo 2>/dev/null; then FAST_PATH=native; fi ;;
-  mac-arm64) FAST_PATH=f16 ;;
+  linux-x86_64) if grep -qw avx512_bf16 /proc/cpuinfo 2>/dev/null; then FAST_PATH=yes; fi ;;
+  mac-arm64) FAST_PATH=yes ;;
 esac
 if [ -n "$FAST_PATH" ] && ! fast_path; then
   echo "Could not set up Kokoro v1.0's fast path; the server runs it the normal way. Run this script again to retry."

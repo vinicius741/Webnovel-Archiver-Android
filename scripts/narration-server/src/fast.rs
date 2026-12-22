@@ -1,28 +1,24 @@
 //! Kokoro v1.0's fast path: the same model and weights, with the generator (most of the work) run
-//! by code made for the processor, in a reduced precision it computes quickly.
+//! by code made for the processor.
 //!
 //! `split_kokoro.py` cuts the export (into `fast/` in the model's folder):
 //! - `front.onnx` runs in sherpa-onnx as if it were the whole model, at full precision, so
 //!   pronunciation, sentence splitting and voices are exactly the normal path's. What it returns as
 //!   "audio" is the generator's inputs, one [Chunk] per model run.
-//! - The rest is the generator. On x86-64 with AVX-512 BF16 it is `generator.bin`, the weights for
-//!   `generator.rs`. On Apple silicon it is two models for OpenVINO at f16 (`openvino_generator.rs`).
+//! - `generator.bin` is the weights of the rest, which `generator.rs` computes: with bf16
+//!   convolutions on x86-64 with AVX-512 BF16, all in float32 on Apple silicon.
 //!
 //! Then pauses are shortened as sherpa-onnx does it ([scale_silence]), which the front model skips.
-//! Only the generator's convolutions are reduced: the pitch source and the inverse STFT lose audible
-//! quality at these precisions, the convolutions do not (measured and judged by ear, see the docs).
+//! At most the generator's convolutions are reduced: the pitch source and the inverse STFT lose
+//! audible quality, the convolutions do not (measured and judged by ear, see the docs).
 
 use crate::models::{Kind, Synth, VoiceRef};
-use crate::sherpa::Tts;
-use std::path::{Path, PathBuf};
-
-#[cfg(target_arch = "x86_64")]
 use crate::native_generator::Generator;
-#[cfg(not(target_arch = "x86_64"))]
-use crate::openvino_generator::Generator;
+use crate::sherpa::Tts;
+use std::path::Path;
 
 /// The layout `split_kokoro.py` writes; its FORMAT must match.
-const FORMAT: &str = "1";
+const FORMAT: &str = "1 native";
 const MAGIC: f32 = 7_654_321.0;
 pub const HAR_CHANNELS: usize = 22;
 pub const X_CHANNELS: usize = 512;
@@ -38,60 +34,22 @@ pub const LOAD_COST: u64 = 1300 * 1024 * 1024;
 /// How the fast path runs on this machine.
 #[derive(Clone, Debug)]
 pub struct Options {
-    /// The folder holding OpenVINO's libraries. Unused on x86-64.
-    pub library: PathBuf,
-    /// The generator's precision: "bf16" or "f16".
+    /// The precision of the generator's convolutions: "bf16" or "f32".
     pub precision: &'static str,
-    /// OpenVINO streams for the next load; see [layout]. Always 1 on x86-64.
-    pub streams: usize,
-}
-
-/// The reduced precision this processor computes quickly, if it has one, and the most OpenVINO
-/// streams (groups of threads, each running one sentence's generator) worth giving it. Apple silicon
-/// (M1 Pro, 8 performance cores): 10.5x at four slots against 9.0x for one stream and 9.5-10.1x for
-/// four; with a single sentence 5.1x, 6.7x and 3.2x.
-fn layout() -> Option<(&'static str, usize)> {
-    #[cfg(target_arch = "x86_64")]
-    if crate::simd::supported() {
-        return Some(("bf16", 1));
-    }
-    if cfg!(all(target_arch = "aarch64", target_os = "macos")) {
-        return Some(("f16", 2));
-    }
-    None
-}
-
-/// What `split_kokoro.py` was asked for: the native generator, or OpenVINO's models at [precision].
-fn split_kind(precision: &'static str) -> &'static str {
-    if cfg!(target_arch = "x86_64") {
-        "native"
-    } else {
-        precision
-    }
 }
 
 impl Options {
     /// The fast path's settings for the Kokoro v1.0 in [model_dir], or why it does not apply here.
-    pub fn detect(library: &Path, model_dir: &Path, slots: usize) -> Result<Options, String> {
-        let (precision, streams) = layout().ok_or("this processor has no fast reduced precision")?;
-        #[cfg(not(target_arch = "x86_64"))]
-        if !crate::openvino::installed(library) {
-            return Err(format!("OpenVINO is not installed in {}", library.display()));
+    pub fn detect(model_dir: &Path) -> Result<Options, String> {
+        if !crate::simd::supported() {
+            return Err("this processor has no fast path".to_string());
         }
-        // "FORMAT kind size", written last by split_kokoro.py.
+        // "FORMAT size", written last by split_kokoro.py.
         let stamp = std::fs::read_to_string(model_dir.join("fast").join("format")).unwrap_or_default();
-        let mut stamp = stamp.split_whitespace();
-        let kind = split_kind(precision);
-        if (stamp.next(), stamp.next()) != (Some(FORMAT), Some(kind)) {
-            return Err(format!("the model split for {kind} is not in {}", model_dir.join("fast").display()));
+        if stamp.trim().rsplit_once(' ').map(|(format, _)| format) != Some(FORMAT) {
+            return Err(format!("the split model is not in {}", model_dir.join("fast").display()));
         }
-        Ok(Options { library: library.to_path_buf(), precision, streams }.for_slots(slots))
-    }
-
-    /// These settings for a model about to serve [slots] sentences at once: a model loading while
-    /// memory allows one slot takes one stream, which is both faster and smaller there.
-    pub fn for_slots(&self, slots: usize) -> Options {
-        Options { streams: self.streams.min(slots.max(1)), ..self.clone() }
+        Ok(Options { precision: crate::simd::PRECISION })
     }
 }
 
@@ -102,9 +60,9 @@ pub struct Fast {
 }
 
 impl Fast {
-    pub fn load(model_dir: &Path, threads: usize, options: &Options) -> Result<Fast, String> {
+    pub fn load(model_dir: &Path, threads: usize) -> Result<Fast, String> {
         let front = Tts::load_as(Kind::KokoroV1, model_dir, "fast/front.onnx", FRONT_THREADS, 1.0)?;
-        Ok(Fast { front, generator: Generator::load(&model_dir.join("fast"), threads, options)? })
+        Ok(Fast { front, generator: Generator::load(&model_dir.join("fast"), threads)? })
     }
 }
 

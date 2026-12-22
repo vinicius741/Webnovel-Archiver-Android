@@ -1,18 +1,19 @@
 //! Kokoro v1.0's generator (the stage that turns features into sound, most of the model's work),
-//! written for processors with AVX-512 BF16.
+//! written for processors with AVX-512 BF16 and for Apple silicon (see `simd.rs`).
 //!
 //! It computes the same function as the exported model. What makes it fast:
 //! - Convolutions run in the frequency domain: a 32-point transform of each block turns a kernel of
 //!   11 taps into 2.8 multiplications per output instead of 11 (7 taps: 2.4, 3 taps: 2.1). That is
 //!   exact in real arithmetic, and each frequency is rounded on its own scale.
-//! - Those multiplications are matrix products in bf16 with float32 sums; all else is float32.
+//! - Those multiplications are matrix products: in bf16 with float32 sums on x86-64, in float32 on
+//!   Apple silicon's matrix unit. All else is float32.
 //! - Each normalization and activation runs on the block about to be convolved, while it is in cache,
 //!   and each result's mean and variance are taken as it is written, for the next normalization.
 //!
 //! Signals are stored a frame at a time (`[frame][channel]`).
 
 use crate::pool::Pool;
-use crate::simd::{self, Activation, BINS, LANES, N};
+use crate::simd::{self, Activation, Number, BINS, COPIES, LANES, MAX_BLOCKS, MAX_CHUNK, N, UPSAMPLE_STEPS, WEIGHTS};
 use std::alloc::{alloc_zeroed, dealloc, handle_alloc_error, Layout};
 use std::collections::HashMap;
 use std::path::Path;
@@ -134,16 +135,6 @@ impl Weights {
     }
 }
 
-/// bf16 as the processor rounds it: to nearest, ties to even.
-fn bf16(value: f32) -> u32 {
-    let bits = value.to_bits();
-    (bits + 0x7fff + ((bits >> 16) & 1)) >> 16
-}
-
-fn pair(low: f32, high: f32) -> u32 {
-    bf16(low) | (bf16(high) << 16)
-}
-
 /// A normalization's style projection and the Snake activation after it.
 struct Norm {
     /// `[2 * channels][STYLE]`: gamma, then beta.
@@ -171,20 +162,21 @@ impl Norm {
     }
 }
 
-/// A convolution with its kernel's transform: `[bin][channels / 16][channels][16]` pairs (re, im).
+/// A convolution with its kernel's transform: for each bin, what [simd::set_weight] fills.
 struct Conv {
     channels: usize,
     taps: usize,
     dilation: usize,
-    weights: Aligned<u32>,
+    weights: Aligned<Number>,
     bias: Vec<f32>,
     norm: Norm,
 }
 
 impl Conv {
     fn new(channels: usize, taps: usize, dilation: usize, kernel: &[f32], bias: Vec<f32>, norm: Norm) -> Conv {
-        let mut weights = Aligned::<u32>::new(BINS * channels * channels);
-        for (bin, out) in weights.slice().chunks_exact_mut(channels * channels).enumerate() {
+        let size = WEIGHTS * channels * channels;
+        let mut weights = Aligned::<Number>::new(BINS * size);
+        for (bin, out) in weights.slice().chunks_exact_mut(size).enumerate() {
             // What each tap adds to the pair. The inverse transform multiplies by N; undone here.
             let waves: Vec<(f32, f32)> = (0..taps)
                 .map(|k| {
@@ -197,7 +189,7 @@ impl Conv {
             for (index, taps) in kernel.chunks_exact(taps).enumerate() {
                 let (row, column) = (index / channels, index % channels);
                 let (re, im) = taps.iter().zip(&waves).fold((0.0, 0.0), |(re, im), (w, wave)| (re + w * wave.0, im + w * wave.1));
-                out[(row / LANES * channels + column) * LANES + row % LANES] = pair(re, im);
+                simd::set_weight(out, channels, row, column, re, im);
             }
         }
         Conv { channels, taps, dilation, weights, bias, norm }
@@ -210,26 +202,27 @@ struct Block {
 }
 
 /// An upsampler (transposed convolution whose kernel is twice its stride): each input frame and the
-/// one before it give [stride] output frames. `[outputs * stride / 16][inputs][16]` pairs.
+/// one before it give [stride] output frames. [simd::set_taps] fills the weights.
 struct Upsampler {
     inputs: usize,
     outputs: usize,
     stride: usize,
     padding: usize,
-    weights: Aligned<u32>,
+    weights: Aligned<Number>,
     bias: Vec<f32>,
 }
 
 impl Upsampler {
     fn new(inputs: usize, outputs: usize, stride: usize, padding: usize, kernel: &[f32], bias: Vec<f32>) -> Upsampler {
-        let mut weights = Aligned::<u32>::new(outputs * stride * inputs);
+        let rows = outputs * stride;
+        let mut weights = Aligned::<Number>::new(rows * inputs * simd::TAPS);
         let w = weights.slice();
         for input in 0..inputs {
             for output in 0..outputs {
                 let taps = &kernel[(input * outputs + output) * 2 * stride..][..2 * stride];
                 for phase in 0..stride {
                     let row = phase * outputs + output;
-                    w[(row / LANES * inputs + input) * LANES + row % LANES] = pair(taps[phase], taps[phase + stride]);
+                    simd::set_taps(w, rows, inputs, row, input, taps[phase], taps[phase + stride]);
                 }
             }
         }
@@ -237,7 +230,7 @@ impl Upsampler {
     }
 }
 
-/// A plain float32 convolution over whole windows: `[outputs / 16][taps * inputs][16]`.
+/// A plain float32 convolution over whole windows: `[outputs / LANES][taps * inputs][LANES]`.
 struct Window {
     inputs: usize,
     outputs: usize,
@@ -302,30 +295,20 @@ impl Moments {
 /// A thread's own working memory, sized for the largest chunk.
 struct Scratch {
     signal: Aligned<f32>,
-    x: Aligned<u32>,
+    x: Aligned<Number>,
     y: Aligned<f32>,
 }
 
-/// Blocks one chunk transforms at a time, per width; both spectra must fit in a core's L2 cache.
-/// Half or twice as many run at the same speed on a Ryzen Z1 Extreme.
-fn blocks_for(channels: usize) -> usize {
-    if channels == WIDE {
-        6
-    } else {
-        12
-    }
-}
-const MAX_BLOCKS: usize = 15;
-const MAX_CHUNK: usize = 512;
 /// Extra room between bins, so 16 bins do not compete for the same few cache lines.
-const BIN_GAP: usize = 3 * LANES;
+const BIN_GAP: usize = 48;
 
 impl Scratch {
     fn new() -> Scratch {
+        simd::prepare_thread();
         Scratch {
             signal: Aligned::new(MAX_CHUNK * WIDE),
-            x: Aligned::new(BINS * (2 * MAX_BLOCKS * WIDE + BIN_GAP)),
-            y: Aligned::new(BINS * (2 * MAX_BLOCKS * WIDE + BIN_GAP)),
+            x: Aligned::new(BINS * (COPIES * MAX_BLOCKS * WIDE + BIN_GAP)),
+            y: Aligned::new(BINS * (COPIES * MAX_BLOCKS * WIDE + BIN_GAP)),
         }
     }
 }
@@ -360,7 +343,7 @@ const PANICKED: &str = "the generator failed on this sentence";
 impl Generator {
     pub fn load(path: &Path, threads: usize) -> Result<Generator, String> {
         if !simd::supported() {
-            return Err("this processor has no AVX-512 BF16".to_string());
+            return Err("this processor has no fast path".to_string());
         }
         let mut w = Weights(read_weights(path)?);
         let mut block = |name: String, channels: usize, taps: usize| -> Result<Block, String> {
@@ -531,7 +514,7 @@ impl Generator {
     ) -> Result<(), String> {
         let (dilation, fresh) = (conv.dilation, N + 1 - conv.taps);
         let span = dilation * fresh;
-        let groups = blocks_for(conv.channels).div_ceil(dilation);
+        let groups = simd::blocks_for(conv.channels).div_ceil(dilation);
         let size = groups * span;
         let chunks = frames.div_ceil(size);
         let slots = parts.map(|parts| Self::slots(parts, chunks));
@@ -587,7 +570,7 @@ impl Generator {
 
     /// Writes [frames] upsampled frames. [input] has a zero frame before and after the signal.
     fn upsample(pool: &Pool<Scratch>, up: &Upsampler, input: &[f32], frames: usize, out: Shared<f32>) -> Result<(), String> {
-        const SIZE: usize = 12;
+        const SIZE: usize = UPSAMPLE_STEPS;
         // Input frame q (0-based, one past the end included) gives output frames q * stride - padding on.
         let steps = input.len() / up.inputs - 1;
         assert!(frames + up.padding <= steps * up.stride);
@@ -597,16 +580,8 @@ impl Generator {
             let rows = up.outputs * up.stride;
             // SAFETY: input holds steps + 1 frames; each input step writes its own output frames.
             unsafe {
-                for n in 0..count {
-                    let before = input.as_ptr().add((start + n) * up.inputs);
-                    for j in (0..up.inputs).step_by(LANES) {
-                        simd::store_pairs(before.add(up.inputs + j), before.add(j), scratch.x.data.add(n * up.inputs + j));
-                    }
-                }
-                match up.inputs {
-                    FEATURES => simd::multiply::<FEATURES>(up.weights.data, rows, scratch.x.data, count, scratch.y.data, rows),
-                    _ => simd::multiply::<WIDE>(up.weights.data, rows, scratch.x.data, count, scratch.y.data, rows),
-                }
+                let before = input.as_ptr().add(start * up.inputs);
+                simd::upsample(up.weights.data, rows, up.inputs, before, count, scratch.x.data, scratch.y.data);
                 for n in 0..count {
                     for phase in 0..up.stride {
                         let Some(t) = ((start + n) * up.stride + phase).checked_sub(up.padding).filter(|&t| t < frames) else { continue };
@@ -664,7 +639,7 @@ impl Generator {
             let mut sound = [0.0f32; (SIZE + 8) * HOP + WINDOW];
             let origin = first - reach.min(first);
             for t in origin..end.min(frames) {
-                let mut bands = [0.0f32; 32];
+                let mut bands = [0.0f32; (2 * SPECTRUM).next_multiple_of(LANES)];
                 // SAFETY: rows outside the signal are zeros in the scratch copy.
                 unsafe {
                     let window = scratch.signal.data;
@@ -721,7 +696,7 @@ fn rows(x: &[f32], channels: usize, padding: usize) -> Vec<f32> {
 /// Writes the [Moments] of [frames] frames of [x] from [start] on.
 ///
 /// SAFETY: needs the features in [simd::supported]; the frames must be inside x and nobody else's now.
-#[target_feature(enable = "avx512f,avx512bw,avx512vl,avx512dq,avx512bf16")]
+#[cfg_attr(target_arch = "x86_64", target_feature(enable = "avx512f,avx512bw,avx512vl,avx512dq,avx512bf16"))]
 unsafe fn measure(x: Shared<f32>, channels: usize, start: usize, frames: usize, slot: *mut Part) {
     let part = &mut *slot;
     part.frames = frames;
@@ -734,7 +709,7 @@ unsafe fn measure(x: Shared<f32>, channels: usize, start: usize, frames: usize, 
 /// SAFETY: needs the features in [simd::supported], C == conv.channels, a source of [frames] frames
 /// that nobody writes, and an output whose frames in this chunk are nobody else's.
 #[allow(clippy::too_many_arguments)]
-#[target_feature(enable = "avx512f,avx512bw,avx512vl,avx512dq,avx512bf16")]
+#[cfg_attr(target_arch = "x86_64", target_feature(enable = "avx512f,avx512bw,avx512vl,avx512dq,avx512bf16"))]
 unsafe fn convolve_chunk<const C: usize>(
     conv: &Conv,
     act: &Activation,
@@ -762,20 +737,20 @@ unsafe fn convolve_chunk<const C: usize>(
     simd::activate(act, C, source.at(from * C), inside, signal.add(before * C));
     std::ptr::write_bytes(signal.add((before + inside) * C), 0, (rows - before - inside) * C);
 
-    let (columns, bin) = (2 * blocks, 2 * blocks * C + BIN_GAP);
+    let (copy, bin) = (blocks * C, COPIES * blocks * C + BIN_GAP);
     for block in 0..blocks {
         let row = block / dilation * span + block % dilation;
         for j in (0..C).step_by(LANES) {
-            simd::transform(signal.add(row * C + j), dilation * C, x.add(2 * block * C + j), bin, C);
+            simd::transform(signal.add(row * C + j), dilation * C, x.add(block * C + j), bin, copy);
         }
     }
     for b in 0..BINS {
-        simd::multiply::<C>(conv.weights.data.add(b * C * C), C, x.add(b * bin), columns, y.add(b * bin), C);
+        simd::product::<C>(conv.weights.data.add(b * WEIGHTS * C * C), b, x.add(b * bin), blocks, y.add(b * bin));
     }
     for block in 0..blocks {
         let first = start + block / dilation * span + block % dilation;
         for j in (0..C).step_by(LANES) {
-            let samples = simd::restore(y.add(2 * block * C + j), bin, C);
+            let samples = simd::restore(y.add(block * C + j), bin, copy);
             for (m, &sample) in samples.iter().enumerate().take(fresh) {
                 let t = first + m * dilation;
                 if t < frames {

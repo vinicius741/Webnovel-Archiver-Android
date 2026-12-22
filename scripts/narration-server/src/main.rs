@@ -16,22 +16,14 @@
 mod bench_text;
 mod engine;
 mod fast;
-#[cfg(target_arch = "x86_64")]
 mod generator;
 mod http;
 mod memory;
 mod models;
-#[cfg(target_arch = "x86_64")]
 mod native_generator;
-#[cfg(not(target_arch = "x86_64"))]
-mod openvino;
-#[cfg(not(target_arch = "x86_64"))]
-mod openvino_generator;
 mod phonon;
-#[cfg(target_arch = "x86_64")]
 mod pool;
 mod sherpa;
-#[cfg(target_arch = "x86_64")]
 mod simd;
 mod worker;
 
@@ -76,8 +68,6 @@ struct Args {
     critical_mb: Option<u64>,
     idle_unload: u64,
     no_fast: bool,
-    /// Where OpenVINO's libraries are, for Kokoro v1.0's fast path.
-    openvino_dir: PathBuf,
     verbose: bool,
     addresses: bool,
     bench: Option<usize>,
@@ -104,7 +94,6 @@ fn parse_args() -> Result<Args, String> {
         critical_mb: None,
         idle_unload: 300,
         no_fast: false,
-        openvino_dir: home.join("lib").join("openvino"),
         verbose: false,
         addresses: false,
         bench: None,
@@ -277,7 +266,7 @@ impl Args {
         if self.no_fast {
             return Err("turned off with --no-fast".to_string());
         }
-        fast::Options::detect(&self.openvino_dir, &self.model_dir(Kind::KokoroV1), self.max_slots)
+        fast::Options::detect(&self.model_dir(Kind::KokoroV1))
     }
 }
 
@@ -385,12 +374,7 @@ fn main() {
     ));
     if installed.contains(&Kind::KokoroV1) {
         match &fast {
-            Ok(options) => log(&format!(
-                "  {}: fast path on ({} generator, {})",
-                Kind::KokoroV1.name(),
-                options.precision,
-                if cfg!(target_arch = "x86_64") { "native" } else { "OpenVINO" }
-            )),
+            Ok(options) => log(&format!("  {}: fast path on ({} generator)", Kind::KokoroV1.name(), options.precision)),
             Err(why) => log(&format!("  {}: fast path off ({why})", Kind::KokoroV1.name())),
         }
     }

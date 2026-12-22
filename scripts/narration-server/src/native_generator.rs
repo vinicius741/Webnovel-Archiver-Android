@@ -1,7 +1,7 @@
 //! Runs `generator.rs` for the fast path (see `fast.rs`): a few sentences at a time, so memory stays
 //! bounded, and gives its memory back between batches.
 
-use crate::fast::{append, Chunk, Options};
+use crate::fast::{append, Chunk};
 use crate::sherpa::to_pcm16;
 use std::panic::{catch_unwind, AssertUnwindSafe};
 use std::path::Path;
@@ -24,7 +24,7 @@ struct Gate {
 }
 
 impl Generator {
-    pub fn load(fast: &Path, threads: usize, _options: &Options) -> Result<Generator, String> {
+    pub fn load(fast: &Path, threads: usize) -> Result<Generator, String> {
         let generator = crate::generator::Generator::load(&fast.join("generator.bin"), threads)?;
         Ok(Generator { generator, gate: Mutex::default(), ready: Condvar::new() })
     }

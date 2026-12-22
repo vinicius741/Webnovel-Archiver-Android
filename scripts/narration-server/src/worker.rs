@@ -101,12 +101,7 @@ impl Worker {
             .stdout(Stdio::piped())
             .stderr(Stdio::inherit());
         if let Some(fast) = &spec.fast {
-            command.arg("--fast-library").arg(&fast.library).args([
-                "--fast-precision",
-                fast.precision,
-                "--fast-streams",
-                &fast.streams.to_string(),
-            ]);
+            command.args(["--fast-precision", fast.precision]);
         }
         if cfg!(target_os = "macos") {
             // Set here so the worker starts with it and does not restart itself (see tune_allocator).
@@ -388,7 +383,7 @@ pub fn run(args: &[String]) -> ! {
             let reply = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| speak(&*tts, &payload)))
                 .unwrap_or_else(|_| Err("the model panicked on this sentence".to_string()));
             // The last sentence out hands freed heap back before replying, so the next one cannot
-            // start in between (the fast path frees OpenVINO's buffers the same way).
+            // start in between (the fast path frees its generator's buffers the same way).
             if sentence_running.fetch_sub(1, Ordering::SeqCst) == 1 {
                 crate::memory::release_free_heap();
             }
@@ -424,7 +419,7 @@ fn parse_worker_args(args: &[String]) -> Result<WorkerArgs, String> {
     let mut kind = None;
     let mut dir = None;
     let mut threads = 1usize;
-    let (mut library, mut precision, mut streams) = (None, None, 1usize);
+    let mut fast = None;
     let mut raw = args.iter();
     while let Some(flag) = raw.next() {
         let mut value = || raw.next().cloned().ok_or(format!("{flag} needs a value"));
@@ -436,22 +431,17 @@ fn parse_worker_args(args: &[String]) -> Result<WorkerArgs, String> {
             }
             "--model-dir" => dir = Some(PathBuf::from(value()?)),
             "--threads" => threads = value()?.parse().map_err(|_| "--threads needs a number")?,
-            "--fast-library" => library = Some(PathBuf::from(value()?)),
             "--fast-precision" => {
-                precision = Some(match value()?.as_str() {
+                let precision = match value()?.as_str() {
                     "bf16" => "bf16",
-                    "f16" => "f16",
+                    "f32" => "f32",
                     other => return Err(format!("Unknown precision {other}")),
-                })
+                };
+                fast = Some(crate::fast::Options { precision });
             }
-            "--fast-streams" => streams = value()?.parse().map_err(|_| "--fast-streams needs a number")?,
             other => return Err(format!("Unknown worker option {other}")),
         }
     }
-    let fast = match (library, precision) {
-        (Some(library), Some(precision)) => Some(crate::fast::Options { library, precision, streams: streams.max(1) }),
-        _ => None,
-    };
     Ok((kind.ok_or("--model is required")?, dir.ok_or("--model-dir is required")?, threads.max(1), fast))
 }
 
@@ -576,15 +566,13 @@ mod tests {
 
     #[test]
     fn worker_options_parse() {
-        let args: Vec<String> =
-            "--worker --model kokoro-multi-lang-v1_0 --model-dir /m --threads 8 --fast-library /ov --fast-precision bf16 --fast-streams 2"
-                .split(' ')
-                .map(str::to_string)
-                .collect();
+        let args: Vec<String> = "--worker --model kokoro-multi-lang-v1_0 --model-dir /m --threads 8 --fast-precision bf16"
+            .split(' ')
+            .map(str::to_string)
+            .collect();
         let (kind, dir, threads, fast) = parse_worker_args(&args).unwrap();
         assert_eq!((kind, dir, threads), (Kind::KokoroV1, PathBuf::from("/m"), 8));
-        let fast = fast.unwrap();
-        assert_eq!((fast.precision, fast.streams), ("bf16", 2));
+        assert_eq!(fast.unwrap().precision, "bf16");
         assert!(parse_worker_args(&["--model".to_string(), "x".to_string()]).is_err());
     }
 }

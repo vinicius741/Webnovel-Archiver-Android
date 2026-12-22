@@ -9,7 +9,7 @@
 //!
 //! Each loads on first use and unloads when idle, on its own (see `engine.rs`), so a server that has
 //! all three installed holds none of them until a chapter asks. Where the processor allows it,
-//! Kokoro v1.0 runs its generator at reduced precision (see `fast.rs`).
+//! Kokoro v1.0 runs its generator with our own code (see `fast.rs`).
 
 use std::path::Path;
 use std::sync::Arc;
@@ -103,8 +103,8 @@ impl Kind {
 
     /// As [load], also saying whether the fast path is the one that loaded.
     pub fn load_reporting(self, dir: &Path, threads: usize, fast: Option<&crate::fast::Options>) -> Result<(Arc<dyn Synth>, bool), String> {
-        if let (Kind::KokoroV1, Some(options)) = (self, fast) {
-            match crate::fast::Fast::load(dir, threads, options) {
+        if let (Kind::KokoroV1, Some(_)) = (self, fast) {
+            match crate::fast::Fast::load(dir, threads) {
                 Ok(model) => return Ok((Arc::new(model), true)),
                 Err(error) => crate::engine::log(&format!("{}: the fast path did not load ({error}); using the normal path", self.name())),
             }

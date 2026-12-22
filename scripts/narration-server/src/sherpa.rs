@@ -260,7 +260,7 @@ mod tests {
         // When the fast path's model split is installed, the fast path must be tested too: a failed
         // detection would otherwise pass on the normal path alone.
         let fast = if dir.join("fast").join("format").exists() {
-            Some(crate::fast::Options::detect(&data.join("lib/openvino"), &dir, 1).expect("the fast path is installed but did not load"))
+            Some(crate::fast::Options::detect(&dir).expect("the fast path is installed but did not load"))
         } else {
             eprintln!("No fast path installed; testing the normal path only");
             None

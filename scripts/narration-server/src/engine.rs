@@ -45,8 +45,8 @@ const MAX_RECYCLE_GAP: Duration = Duration::from_secs(600);
 /// between-sentence buffers, and how often that may happen.
 const QUIESCE: Duration = Duration::from_secs(8);
 const QUIESCE_EVERY: Duration = Duration::from_secs(30);
-/// How long memory must stay comfortably normal before a worker loaded on the normal path (or with
-/// fewer OpenVINO streams) is recycled to upgrade back to the full fast path.
+/// How long memory must stay comfortably normal before a worker loaded on the normal path is
+/// recycled to upgrade back to the fast path.
 const UPGRADE_AFTER: Duration = Duration::from_secs(15);
 /// Idle unload while memory is under the reserve.
 const IDLE_UNLOAD_UNDER_RESERVE: Duration = Duration::from_secs(60);
@@ -136,9 +136,7 @@ struct State {
     /// Counts loads, so news about a dead worker is applied to that worker only.
     generation: u64,
     variant: Variant,
-    /// OpenVINO streams the loaded fast-path worker was started with; 0 on the normal path or unloaded.
-    fast_streams: usize,
-    /// The last worker asked for the fast path came up on the normal one (OpenVINO would not load), so
+    /// The last worker asked for the fast path came up on the normal one (it would not load), so
     /// recycling it to upgrade would only repeat that. The next ordinary load tries again.
     fast_fell_back: bool,
     loading: bool,
@@ -243,7 +241,6 @@ impl Engine {
                 worker: None,
                 generation: 0,
                 variant: Variant::Plain,
-                fast_streams: 0,
                 fast_fell_back: false,
                 loading: false,
                 load_error: None,
@@ -420,18 +417,13 @@ impl Engine {
         room
     }
 
-    /// Whether a degraded worker (loaded on the normal path during a memory dip, or on the fast path
-    /// with fewer OpenVINO streams than available) should recycle back up to the full fast path now.
+    /// Whether a worker loaded on the normal path during a memory dip should recycle back up to the
+    /// fast path now.
     fn can_upgrade_to_fast(&self, state: &State) -> bool {
-        let Some(fast) = &self.settings.fast else { return false };
-        if state.budget.level != Level::Normal || state.critical_since.is_some() || state.fast_fell_back {
+        if self.settings.fast.is_none() || state.variant == Variant::Fast {
             return false;
         }
-        let degraded = match state.variant {
-            Variant::Plain => true,
-            Variant::Fast => state.fast_streams < fast.streams && state.budget.slots >= fast.streams,
-        };
-        if !degraded {
+        if state.budget.level != Level::Normal || state.critical_since.is_some() || state.fast_fell_back {
             return false;
         }
         let since_cleared = state.cleared_at.map_or(Duration::MAX, |at| at.elapsed());
@@ -457,12 +449,7 @@ impl Engine {
     /// Starts a worker with the lock released, so status requests keep answering.
     fn load_locked<'a>(&'a self, mut state: MutexGuard<'a, State>, variant: Variant) -> MutexGuard<'a, State> {
         state.loading = true;
-        let slots = state.budget.slots.max(state.target).max(1);
-        let fast = match variant {
-            Variant::Fast => self.settings.fast.as_ref().map(|options| options.for_slots(slots)),
-            Variant::Plain => None,
-        };
-        let requested_streams = fast.as_ref().map_or(0, |options| options.streams);
+        let fast = self.settings.fast.clone().filter(|_| variant == Variant::Fast);
         drop(state);
         let spec = Spec { kind: self.settings.kind, model_dir: self.settings.model_dir.clone(), threads: self.settings.threads, fast };
         let started = Instant::now();
@@ -488,7 +475,6 @@ impl Engine {
                 state.worker = Some(Arc::new(worker));
                 state.generation += 1;
                 state.variant = variant;
-                state.fast_streams = if variant == Variant::Fast { requested_streams } else { 0 };
                 state.upgrade_since = None;
                 state.load_error = None;
                 state.load_failures = 0;
@@ -543,7 +529,6 @@ impl Engine {
         let Some(worker) = state.worker.take() else { return };
         let held = state.worker_memory;
         state.grown = 0;
-        state.fast_streams = 0;
         state.upgrade_since = None;
         state.worker_memory = (0, 0);
         let variant = state.variant as usize;
@@ -700,7 +685,7 @@ impl Engine {
             recycled = true;
         }
         // Upgrade back to the full fast path once memory has stayed comfortably normal, so a brief
-        // dip at load time never traps the server on the slower normal path or single stream.
+        // dip at load time never traps the server on the slower normal path.
         let want_upgrade = loaded && !state.draining && self.can_upgrade_to_fast(&state);
         state.upgrade_since = if want_upgrade { state.upgrade_since.or(Some(now)) } else { None };
         let ready_upgrade = state.upgrade_since.is_some_and(|since| now - since >= UPGRADE_AFTER);
@@ -826,7 +811,6 @@ impl Engine {
                 "loaded": loaded,
                 "loading": state.loading,
                 "variant": if loaded { Some(state.variant.name()) } else { None },
-                "fastStreams": if loaded && state.variant == Variant::Fast { Some(state.fast_streams) } else { None },
                 "workerPid": state.worker.as_ref().map(|worker| worker.pid()),
                 "workerMb": state.worker_memory.0 / MIB,
                 "workerSwapMb": state.worker_memory.1 / MIB,
@@ -860,7 +844,6 @@ fn take_worker(state: &mut State, now: Instant) -> Option<(Arc<Worker>, (u64, u6
     let held = state.worker_memory;
     state.grown = 0;
     state.target = 0;
-    state.fast_streams = 0;
     state.upgrade_since = None;
     state.draining = false;
     state.quiet_until = None;
@@ -909,7 +892,7 @@ mod tests {
             kind: if fast { Kind::KokoroV1 } else { Kind::KokoroV019 },
             model_dir: PathBuf::from("/nonexistent"),
             threads: 1,
-            fast: fast.then(|| crate::fast::Options { library: PathBuf::from("/nonexistent"), precision: "bf16", streams: 2 }),
+            fast: fast.then_some(crate::fast::Options { precision: "bf16" }),
             policy,
             idle_unload: Duration::MAX,
             verbose: false,
@@ -1156,23 +1139,5 @@ mod tests {
         engine.lock().unloaded_at[Variant::Fast as usize] = Some(Instant::now() - 5 * LOAD_COST_HALF_LIFE);
         engine.govern_with(machine(4 * GIB));
         assert!(engine.lock().upgrade_since.is_some());
-    }
-
-    #[test]
-    fn a_single_stream_fast_worker_upgrades_to_full_streams_when_memory_recovers() {
-        let engine = engine_with(true);
-        engine.govern_with(machine(6 * GIB));
-        load_fake(&engine, 1);
-        {
-            let mut state = engine.lock();
-            state.variant = Variant::Fast;
-            state.fast_streams = 1;
-        }
-        engine.govern_with(machine(6 * GIB));
-        assert!(engine.lock().upgrade_since.is_some());
-        engine.lock().upgrade_since = Some(Instant::now() - UPGRADE_AFTER);
-        engine.govern_with(machine(6 * GIB));
-        assert!(!engine.is_loaded());
-        assert_eq!(engine.lock().counters.recycles, 1);
     }
 }
