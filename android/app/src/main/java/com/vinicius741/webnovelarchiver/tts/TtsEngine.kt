@@ -94,6 +94,15 @@ class TtsEngine(
     /** Canonical observable playback state; authoritative `null` means playback explicitly stopped. */
     val playbackState: StateFlow<TtsPlaybackUpdate> get() = playbackPublisher.playbackState
 
+    /** The sentences the loaded chapter plays, which [TtsPlaybackSnapshot.chunkIndex] numbers; null when it is not loaded. */
+    suspend fun loadedSentences(
+        storyId: String,
+        chapterId: String,
+    ): List<String>? =
+        stateMutex.withLock {
+            loaded.chunks.takeIf { loaded.hasChapter && loaded.session?.storyId == storyId && loaded.session?.chapterId == chapterId }
+        }
+
     fun addErrorListener(listener: (TtsPlaybackError) -> Unit) = listeners.addError(listener)
 
     fun removeErrorListener(listener: (TtsPlaybackError) -> Unit) = listeners.removeError(listener)

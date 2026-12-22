@@ -46,6 +46,7 @@ class PlayerScreenModelTest {
         chapterId: String = "c1",
         chunk: Int = 0,
         rate: Float = 1f,
+        olderText: Boolean = false,
     ) {
         data.playback.value =
             TtsPlaybackUpdate(
@@ -58,6 +59,7 @@ class PlayerScreenModelTest {
                     isPlaying = true,
                     isPaused = false,
                     rate = rate,
+                    olderText = olderText,
                 ),
                 isAuthoritative = true,
             )
@@ -189,6 +191,22 @@ class PlayerScreenModelTest {
             play(rate = 2f)
             model.cycleRate()
             assertEquals(listOf("setRate 0.75"), controls.calls)
+        }
+
+    @Test
+    fun newAudioForTheSameChapterLoadsItsSentencesAgain() =
+        runTest(dispatcher) {
+            val model = model()
+            play(olderText = true)
+            observe(model)
+            play(olderText = true, chunk = 1)
+            runCurrent()
+            assertEquals(listOf("c1"), data.sentenceLoads)
+
+            play(olderText = false)
+            runCurrent()
+            assertEquals(listOf("c1", "c1"), data.sentenceLoads)
+            assertEquals(listOf("c1 one", "c1 two"), model.state.value.sentences)
         }
 }
 

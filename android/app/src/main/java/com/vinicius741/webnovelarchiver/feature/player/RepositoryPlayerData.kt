@@ -37,6 +37,8 @@ internal class RepositoryPlayerData(
         storyId: String,
         chapterId: String,
     ): List<String> {
+        // What is playing can differ from the chapter's text, when its audio was made from an older version.
+        tts.loadedSentences(storyId, chapterId)?.let { return it }
         val story = repository.story(storyId) ?: return emptyList()
         val chapter = story.chapters.firstOrNull { it.id == chapterId } ?: return emptyList()
         val html =

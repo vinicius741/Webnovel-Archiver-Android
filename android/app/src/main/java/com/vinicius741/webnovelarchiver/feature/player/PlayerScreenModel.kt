@@ -79,7 +79,7 @@ class PlayerScreenModel(
     scope: CoroutineScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate),
 ) : ScreenModel(scope) {
     private var story: Story? = null
-    private var sentences: Pair<Pair<String, String>, List<String>>? = null
+    private var sentences: Pair<SentencesKey, List<String>>? = null
     private var continuePlace: ContinuePlace? = null
     private val mutableState = MutableStateFlow(compute())
 
@@ -134,14 +134,14 @@ class PlayerScreenModel(
             launch { data.playback.collect { refresh() } }
             launch {
                 data.playback
-                    .map { update -> update.snapshot?.let { it.storyId to it.chapterId } }
+                    .map { update -> update.snapshot?.let(::SentencesKey) }
                     .distinctUntilChanged()
                     .collectLatest { key ->
                         // A lookup cut short by a newer chapter must not be kept as an empty result.
                         if (key == null) {
                             continuePlace = runCatching { data.continuePlace() }.onFailure(::rethrowCancellation).getOrNull()
                         } else if (sentences?.first != key) {
-                            val loaded = runCatching { data.chapterSentences(key.first, key.second) }.onFailure(::rethrowCancellation)
+                            val loaded = runCatching { data.chapterSentences(key.storyId, key.chapterId) }.onFailure(::rethrowCancellation)
                             sentences = key to loaded.getOrDefault(emptyList())
                         }
                         refresh()
@@ -157,7 +157,7 @@ class PlayerScreenModel(
         val update = data.playback.value
         val snapshot = update.snapshot ?: return PlayerUiState(null, stopped = update.isAuthoritative, continuePlace = continuePlace)
         if (story?.id != snapshot.storyId) story = data.story(snapshot.storyId)
-        val key = snapshot.storyId to snapshot.chapterId
+        val key = SentencesKey(snapshot)
         return PlayerUiState(
             snapshot = snapshot,
             story = story,
@@ -165,4 +165,15 @@ class PlayerScreenModel(
             sentences = sentences?.takeIf { it.first == key }?.second.orEmpty(),
         )
     }
+}
+
+/** Which sentences are playing: new audio for the same chapter can hold others, so they are loaded again. */
+private data class SentencesKey(
+    val storyId: String,
+    val chapterId: String,
+    val totalChunks: Int,
+    val olderText: Boolean,
+) {
+    constructor(snapshot: TtsPlaybackSnapshot) :
+        this(snapshot.storyId, snapshot.chapterId, snapshot.totalChunks, snapshot.olderText)
 }
