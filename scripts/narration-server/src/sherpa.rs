@@ -198,7 +198,9 @@ impl Tts {
         // SAFETY: self.raw is live for &self; text outlives the call.
         let audio = unsafe { SherpaOnnxOfflineTtsGenerate(self.raw, text.as_ptr(), speaker as i32, 1.0) };
         if audio.is_null() {
-            return Err("sherpa-onnx returned no audio".to_string());
+            // Null means zero samples: the voice has no sound for any of the text, such as a line of
+            // Japanese (`黒子`). An empty clip, as on the phone; an error would fail the whole chapter.
+            return Ok((self.sample_rate, read(&[])));
         }
         // SAFETY: audio is a live GeneratedAudio until destroyed below; samples holds n floats.
         let result = unsafe {
@@ -275,6 +277,27 @@ mod tests {
             let (rate, pcm) = tts.generate(&long, &voice).unwrap();
             assert_eq!(rate, 24_000);
             assert!(pcm.len() > 20 * 2 * rate as usize);
+            let (_, next) = tts.generate("The next sentence still works.", &voice).unwrap();
+            assert!(!next.is_empty());
+        }
+    }
+
+    #[test]
+    #[ignore = "requires the installed Kokoro v1 model and patched server library"]
+    fn unspeakable_text_is_an_empty_clip() {
+        use crate::models::{Kind, VoiceRef};
+        let data = std::path::PathBuf::from(std::env::var_os("NARRATION_DATA").expect("set NARRATION_DATA to the server data directory"));
+        let dir = data.join("models").join(Kind::KokoroV1.name());
+        let fast = dir
+            .join("fast")
+            .join("format")
+            .exists()
+            .then(|| crate::fast::Options::detect(&dir).expect("the fast path is installed but did not load"));
+        for options in [None].into_iter().chain(fast.as_ref().map(Some)) {
+            let (tts, loaded_fast) = Kind::KokoroV1.load_reporting(&dir, 4, options).unwrap();
+            assert_eq!(loaded_fast, options.is_some());
+            let voice = VoiceRef::Speaker(3);
+            assert_eq!(tts.generate("黒子", &voice).unwrap(), (24_000, Vec::new()));
             let (_, next) = tts.generate("The next sentence still works.", &voice).unwrap();
             assert!(!next.is_empty());
         }
