@@ -16,6 +16,7 @@ import kotlin.concurrent.thread
 /** Drives the real hidden WebView against a loopback server; nothing here leaves the device. */
 class CloudflareWebViewSolverDeviceTest {
     private val context = InstrumentationRegistry.getInstrumentation().targetContext
+    private val idleCloseMs = CloudflareWebViewSolver.idleCloseMs
     private lateinit var pages: LocalPages
 
     @Before fun setUp() {
@@ -23,6 +24,7 @@ class CloudflareWebViewSolverDeviceTest {
     }
 
     @After fun tearDown() {
+        CloudflareWebViewSolver.idleCloseMs = idleCloseMs
         CloudflareWebViewSolver.destroySessions()
         pages.close()
     }
@@ -51,6 +53,29 @@ class CloudflareWebViewSolverDeviceTest {
 
         assertEquals(CloudflareRenderOutcome.Stalled(CloudflareRenderFailure.TimedOut), stalled)
         assertTrue(CloudflareWebViewSolver.render(context, request("/page")) is CloudflareRenderOutcome.Rendered)
+    }
+
+    @Test
+    fun anIdleHiddenPageClosesAndTheNextRenderOpensANewOne() {
+        CloudflareWebViewSolver.destroySessions()
+        CloudflareWebViewSolver.idleCloseMs = 3_000
+        assertTrue(CloudflareWebViewSolver.render(context, request("/page")) is CloudflareRenderOutcome.Rendered)
+        Thread.sleep(2_000)
+        // A second request inside the wait keeps the page and starts the wait again.
+        assertTrue(CloudflareWebViewSolver.render(context, request("/page")) is CloudflareRenderOutcome.Rendered)
+        Thread.sleep(2_000)
+        assertEquals(1, openPages())
+
+        Thread.sleep(2_000)
+
+        assertEquals(0, openPages())
+        assertTrue(CloudflareWebViewSolver.render(context, request("/page")) is CloudflareRenderOutcome.Rendered)
+    }
+
+    private fun openPages(): Int {
+        var open = -1
+        InstrumentationRegistry.getInstrumentation().runOnMainSync { open = CloudflareWebViewSolver.openPages() }
+        return open
     }
 
     private fun request(path: String) =

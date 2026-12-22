@@ -6,6 +6,7 @@ Also covers `feature/browser/` and Patreon early access.
 
 - Third-party login and credential flows go through Custom Tabs, never an in-app WebView. `CloudflareSolveActivity` is only for Cloudflare challenges.
 - After a challenge, that host's pages go through the Chromium transport. Do not replay the browser's clearance through OkHttp: the TLS fingerprint differs and the site rejects it.
+- Battery: a hidden WebView's page keeps running scripts until the WebView is destroyed (`onPause()` does not stop them), so `CloudflareWebViewSolver` closes each one after two idle minutes. Give any new hidden WebView an end too.
 - A render that stalls with no challenge showing must not open the manual-verification circuit.
 
 ## Adding or changing a source

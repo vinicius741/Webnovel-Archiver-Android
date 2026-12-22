@@ -10,6 +10,7 @@ import android.webkit.WebResourceRequest
 import android.webkit.WebResourceResponse
 import android.webkit.WebView
 import android.webkit.WebViewClient
+import androidx.annotation.VisibleForTesting
 import com.vinicius741.webnovelarchiver.data.diagnostics.BypassEventCategory
 import com.vinicius741.webnovelarchiver.data.diagnostics.BypassEventLog
 import com.vinicius741.webnovelarchiver.platform.WebViewSafety
@@ -32,13 +33,31 @@ import java.util.concurrent.atomic.AtomicReference
  *
  * The WebView is never attached to a window, but it is laid out at the display's size: left
  * unmeasured it reports a 0×0 viewport, in which nothing on the page is ever visible.
+ *
+ * A host's WebView stays for the next request, then closes after [idleCloseMs] without one: its page's
+ * scripts keep running, and keep using battery, for as long as it lives. The cookies outlive it.
  */
 object CloudflareWebViewSolver {
     private data class BrowserSession(
         var webView: WebView? = null,
+        /** Renders using [webView] now. Main thread only, like [idleClose]. */
+        var rendering: Int = 0,
+        var idleClose: Runnable? = null,
     )
 
     private val sessions = ConcurrentHashMap<String, BrowserSession>()
+
+    /** One for every render: a handler can only cancel a delayed close it posted itself. */
+    private val mainHandler by lazy { Handler(Looper.getMainLooper()) }
+
+    /** Longer than the gaps between the chapters of one download run, so a run keeps its WebView. */
+    @VisibleForTesting
+    @Volatile
+    internal var idleCloseMs = IDLE_CLOSE_MS
+
+    /** How many hosts have a live WebView. Main thread only. */
+    @VisibleForTesting
+    internal fun openPages(): Int = sessions.values.count { it.webView != null }
 
     internal fun render(
         context: Context,
@@ -48,7 +67,6 @@ object CloudflareWebViewSolver {
         CloudflareSolverThreadGuard.requireBackgroundThread(
             Looper.myLooper() == Looper.getMainLooper(),
         )
-        val mainHandler = Handler(Looper.getMainLooper())
         val latch = CountDownLatch(1)
         val renderedPage = AtomicReference<CloudflareRenderedPage?>(null)
         val requestClosed = AtomicBoolean(false)
@@ -74,6 +92,8 @@ object CloudflareWebViewSolver {
         }
 
         mainHandler.post {
+            session.rendering++
+            session.idleClose?.let(mainHandler::removeCallbacks)
             val userAgent = request.userAgent.takeUnless { SourceUserAgent.keepsWebViewDefault(request.url) }
             val web = sessionWebView(context, session, userAgent.orEmpty())
 
@@ -219,7 +239,11 @@ object CloudflareWebViewSolver {
         failure.compareAndSet(null, CloudflareRenderPollPlanning.failureOnTimeout(lastPollSawChallenge.get()))
 
         val outcome = completedOutcome(request, renderId, renderedPage, failure, lastPollNote)
-        mainHandler.post { settleSession(session, discard = outcome is CloudflareRenderOutcome.Stalled) }
+        mainHandler.post {
+            settleSession(session, discard = outcome is CloudflareRenderOutcome.Stalled)
+            session.rendering--
+            if (session.rendering == 0) closeWhenIdle(session)
+        }
         return outcome
     }
 
@@ -253,6 +277,17 @@ object CloudflareWebViewSolver {
         } else {
             session.webView?.stopLoading()
         }
+    }
+
+    private fun closeWhenIdle(session: BrowserSession) {
+        if (session.webView == null) return
+        val close =
+            Runnable {
+                session.webView?.let(WebViewSafety::destroy)
+                session.webView = null
+            }
+        session.idleClose = close
+        mainHandler.postDelayed(close, idleCloseMs)
     }
 
     private fun layOutAtDisplaySize(web: WebView) {
@@ -403,7 +438,7 @@ object CloudflareWebViewSolver {
         if (Looper.myLooper() == Looper.getMainLooper()) {
             destroy()
         } else {
-            Handler(Looper.getMainLooper()).post(destroy)
+            mainHandler.post(destroy)
         }
     }
 
@@ -426,6 +461,7 @@ object CloudflareWebViewSolver {
             "catch(e){return '{\"documentUrl\":\"\",\"readyState\":\"\",\"stale\":false,\"html\":\"\"}'}})()"
 
     private const val DEFAULT_TIMEOUT_MS = 20_000L
+    private const val IDLE_CLOSE_MS = 2 * 60_000L
     private const val DOM_POLL_INTERVAL_MILLIS = 500L
     private const val CONTENT_WAIT_MILLIS = 2_000L
     private const val MAX_DOM_POLLS = 40
