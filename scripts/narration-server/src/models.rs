@@ -9,7 +9,7 @@
 //!
 //! Each loads on first use and unloads when idle, on its own (see `engine.rs`), so a server that has
 //! all three installed holds none of them until a chapter asks. Where the processor allows it,
-//! Kokoro v1.0 runs its generator through OpenVINO at reduced precision (see `fast.rs`).
+//! Kokoro v1.0 runs its generator at reduced precision (see `fast.rs`).
 
 use std::path::Path;
 use std::sync::Arc;

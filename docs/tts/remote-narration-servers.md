@@ -6,9 +6,11 @@ instead of the phone. The app writes the clips into the same chapter packs, so p
 ## Why
 
 - The owner listens at 1.8x. A warm phone generates about 1.56x, so it falls behind even when it never
-  stops. A computer runs 6-11x and the phone stays cool.
-- The server runs on CPU. GPUs do not help this model: CoreML rejects its dynamic shapes, MLX ships only
-  Kokoro v1.0, and the Bazzite iGPU runs only a PyTorch build.
+  stops. A computer runs 6-23x and the phone stays cool.
+- The server runs on CPU. GPUs do not help this model: CoreML rejects its dynamic shapes and MLX ships only
+  Kokoro v1.0. The Bazzite iGPU runs the generator's convolutions through Vulkan no faster than the CPU
+  does in bf16 (720-910 against about 1,000 billion multiplications a second, 2026-12-22), and it would
+  share the same 30 W and the desktop.
 
 ## Server rules
 
@@ -25,8 +27,8 @@ instead of the phone. The app writes the clips into the same chapter packs, so p
 - One model copy serves several sentences at once (slots). ONNX Runtime's run is thread-safe and
   sherpa-onnx locks the phonemizer, so this matches four copies in speed at half the memory.
 - Use one thread per performance core. On Apple silicon the efficiency cores slow the rest down.
-- Speed is bound by the machine, not the layout. On Bazzite every thread and slot layout lands at
-  6.5-7.4x because the 30 W power limit binds. Do not spend time tuning layouts; run
+- Speed is bound by the machine, not the layout. On Bazzite every thread and slot layout of the normal
+  path lands at 6.5-7.4x because the 30 W power limit binds. Do not spend time tuning layouts; run
   `narration-server --bench` on a new computer instead.
 - Before any Bazzite benchmark, and when generation feels slow, check the power limit with
   `steamosctl get-tdp-limit`. Steam can drop it to 17 W. Restore with `steamosctl set-tdp-limit 30`.
@@ -66,24 +68,44 @@ instead of the phone. The app writes the clips into the same chapter packs, so p
 - Never trade audio quality for speed without the owner's blind listening test. The fast path passed:
   it changes the audio less than two float32 runs differ from each other (the model is random), and the
   owner marked 12 of 12 pairs "same".
-- Only the generator trunk (about 90% of the work) runs at reduced precision through OpenVINO: bf16 on
-  x86 with AVX-512 BF16, f16 on Apple silicon. The front model stays in sherpa-onnx at float32, so
-  pronunciation, sentence splitting and voices match the normal path. The tail stays float32.
+- Only the generator's convolutions run at reduced precision. The front model stays in sherpa-onnx at
+  float32, so pronunciation, sentence splitting and voices match the normal path. The tail (last
+  convolution and inverse STFT) stays float32.
 - Do not reduce more of the model without a new listening test. The whole model in bf16 ruins the audio:
   the pitch source accumulates phase and the inverse STFT needs the bits.
 - The front model skips pause shortening. The server does it itself, as a port of sherpa-onnx's at the
   pinned version. Keep the two in step.
-- On x86 the Snake `sin²` is a polynomial, because OpenVINO computes `Sin` one value at a time. On ARM
-  the real `Sin` is as fast, so it stays.
-- `scripts/narration-server/split_kokoro.py` rewrites the model for OpenVINO's ARM plugin bugs at f16
+
+### x86-64 with AVX-512 BF16: the server's own generator
+
+- `generator.rs` computes the generator without a runtime library. On Bazzite (2026-12-22, one chapter,
+  four sentences at a time) it settles at about 23x with a 0.9 GB worker. OpenVINO at bf16, which it
+  replaced, gave about 10.5x with 1.45 GB. The generator alone runs at about 50x.
+- It must stay at or above 40.5 dB against float32 on the same inputs, which is what the OpenVINO version
+  that passed the listening test measured. It gives 43.5 dB at worst and 44.5 dB on average over the
+  16 benchmark sentences.
+- The speed comes from three things: convolutions in the frequency domain (exact, about a third of the
+  multiplications), bf16 matrix products, and normalizing and activating each block just before it is
+  convolved. Block sizes hardly matter.
+- Two sentences run in the generator at once while other slots run the front model. A third adds memory
+  and no speed. Six slots give 7% more than four.
+- What is left is mostly the front model, spread over many small float32 operations.
+- `split_kokoro.py ... native` writes its weights to `fast/generator.bin`. OpenVINO is not installed.
+
+### Apple silicon: OpenVINO at f16
+
+- `split_kokoro.py` rewrites the model for OpenVINO's ARM plugin bugs at f16
   (reversed transposed convolutions, an uncompilable subtraction, NaN instance norms, f16 sums). Each
   rewrite computes the same function. Recheck them whenever `OPENVINO_VERSION` changes.
 - OpenVINO keeps buffers sized for the longest sentence it has run (up to 3.4 GB). The server releases
   them after the last running sentence through a C++ symbol inside the C handle. It does this only on
   the OpenVINO release whose handle layout was checked; a version bump silently keeps the memory held.
-- OpenVINO and oneDNN also cache compiled code per sentence length, which once grew the worker to its
-  5.3 GB limit. Keep `CPU_RUNTIME_CACHE_CAPACITY=0` and the `ONEDNN_PRIMITIVE_CACHE_CAPACITY` cap: they
-  hold it near 1.8 GB at the same speed on Bazzite (not measured on the Mac).
+- OpenVINO and oneDNN also cache compiled code per sentence length, which once grew the worker to 5.3 GB.
+  Keep `CPU_RUNTIME_CACHE_CAPACITY=0` and the `ONEDNN_PRIMITIVE_CACHE_CAPACITY` cap (the effect was
+  measured on Bazzite, not on the Mac).
+
+### Both
+
 - A sentence whose audio contains NaN fails. It must never be written as silence.
 - If the fast path is missing or fails to load, the server logs why and uses the normal path.
   `--no-fast` turns it off.

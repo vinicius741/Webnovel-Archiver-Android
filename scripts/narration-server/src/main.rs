@@ -16,12 +16,23 @@
 mod bench_text;
 mod engine;
 mod fast;
+#[cfg(target_arch = "x86_64")]
+mod generator;
 mod http;
 mod memory;
 mod models;
+#[cfg(target_arch = "x86_64")]
+mod native_generator;
+#[cfg(not(target_arch = "x86_64"))]
 mod openvino;
+#[cfg(not(target_arch = "x86_64"))]
+mod openvino_generator;
 mod phonon;
+#[cfg(target_arch = "x86_64")]
+mod pool;
 mod sherpa;
+#[cfg(target_arch = "x86_64")]
+mod simd;
 mod worker;
 
 use engine::{log, Engine, Settings};
@@ -374,7 +385,12 @@ fn main() {
     ));
     if installed.contains(&Kind::KokoroV1) {
         match &fast {
-            Ok(options) => log(&format!("  {}: fast path on (OpenVINO, {} generator)", Kind::KokoroV1.name(), options.precision)),
+            Ok(options) => log(&format!(
+                "  {}: fast path on ({} generator, {})",
+                Kind::KokoroV1.name(),
+                options.precision,
+                if cfg!(target_arch = "x86_64") { "native" } else { "OpenVINO" }
+            )),
             Err(why) => log(&format!("  {}: fast path off ({why})", Kind::KokoroV1.name())),
         }
     }

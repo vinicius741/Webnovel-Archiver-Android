@@ -1,26 +1,28 @@
 #!/usr/bin/env python3
-"""Cuts sherpa-onnx's Kokoro v1.0 export into the three models the server's fast path runs.
+"""Cuts sherpa-onnx's Kokoro v1.0 export into what the server's fast path runs.
 
-    split_kokoro.py MODEL.onnx OUT_DIR bf16|f16
+    split_kokoro.py MODEL.onnx OUT_DIR native|f16
 
-Kokoro's generator (the last stage, which turns features into sound) is about 90% of the work. The
-fast path runs that part, the "trunk", in OpenVINO at reduced precision, and everything else at
-full precision as before (see src/fast.rs and docs/tts/remote-narration-servers.md):
+Kokoro's generator (the last stage, which turns features into sound) is most of the work. The fast
+path runs that part with code made for the processor, and everything else at full precision as before
+(see src/fast.rs and docs/tts/remote-narration-servers.md):
 
-- front.onnx: everything up to the trunk (text encoder, durations, pitch, the harmonic source with
-  its random numbers). sherpa-onnx runs it as if it were the whole model, so pronunciation,
-  sentence splitting and voices stay sherpa-onnx's. Its one output, named "audio" as sherpa-onnx
-  expects, carries the trunk's inputs instead of sound:
+- front.onnx: everything up to the generator's "trunk" (text encoder, durations, pitch, the harmonic
+  source with its random numbers). sherpa-onnx runs it as if it were the whole model, so
+  pronunciation, sentence splitting and voices stay sherpa-onnx's. Its one output, named "audio" as
+  sherpa-onnx expects, carries the trunk's inputs instead of sound:
   [MAGIC, L, T, har (22 x L), x (512 x T), style (128)].
+
+native is for x86-64 with AVX-512 BF16, where src/generator.rs computes the generator itself. It
+needs only the weights: generator.bin holds GENERATOR_MAGIC, the tensor count, then each tensor's
+name length, name, rank, dimensions (uint32) and float32 values, all little-endian.
+
+f16 is for OpenVINO on Apple silicon, which takes two more models:
 - trunk.onnx: the generator's residual blocks and upsamplers, rewritten for the precision it will
   run in (below). Every rewrite is exact in real arithmetic: the trunk computes the same function.
 - tail.onnx: the last convolution and the inverse STFT, which need full precision.
 
-bf16 is for x86-64 with AVX-512 BF16. There each Snake activation's sin(y)^2 becomes a polynomial,
-because OpenVINO computes Sin one value at a time and the polynomial vectorizes.
-
-f16 is for Apple silicon, where OpenVINO 2026.4.1's ARM plugin needs three things (found on an
-M1 Pro, 2026-11-21):
+OpenVINO 2026.4.1's ARM plugin needs three rewrites (found on an M1 Pro, 2026-11-21):
 - It computes ConvTranspose1d with the kernel reversed along time, at any precision. Each becomes
   an ordinary Conv over the phases plus a depth-to-space reshape (`polyphase`), in the tail too,
   where the inverse STFT's subtraction becomes an addition of a negated kernel (`add_negated`)
@@ -36,6 +38,7 @@ Needs `onnx` and `numpy`. setup.sh runs it; FORMAT must match FORMAT in src/fast
 """
 
 import os
+import struct
 import sys
 
 import numpy as np
@@ -50,7 +53,6 @@ X = "/decoder/generator/LeakyRelu_output_0"  # decoder features, [1, 512, T]
 STYLE = "/Slice_2_output_0"  # the voice's style, [1, 128]
 Y = "/decoder/generator/Add_8_output_0"  # the trunk's output, [1, 128, N]
 AUDIO = "audio"
-SNAKES = 48
 UPSAMPLERS = 2
 NORMS = 48
 # f16: the most products (input channels x kernel) one convolution may add up. 704 gives 41-42 dB
@@ -58,17 +60,10 @@ NORMS = 48
 MAX_TERMS = 704
 FLOAT16_SMALLEST_NORMAL = 6.103515625e-05
 
-# sin(y)^2 = z * Q(z), with r = y/pi - round(y/pi) and z = r^2. Q is the degree-6 least-squares fit
-# on Chebyshev nodes over z in [0, 0.25]; evaluated in float32 its error is below 6e-6.
-SIN2 = [
-    9.869604400158673,
-    -32.46969664558604,
-    42.72838511692918,
-    -30.121754360347754,
-    13.206610352884349,
-    -3.913077715699321,
-    0.7419801256421584,
-]
+GENERATOR = "/decoder/generator/"
+GENERATOR_PARAMETERS = "kmodel.decoder.generator."
+GENERATOR_MAGIC = b"WNAGEN1\n"
+GENERATOR_TENSORS = 252
 
 
 def fail(message):
@@ -113,61 +108,6 @@ def cut(graph, producers, inputs, outputs):
 
 def constant(name, value):
     return helper.make_node("Constant", [], [name], value=numpy_helper.from_array(np.array(value), name))
-
-
-def fast_sin(nodes, graph_inputs, initializers):
-    """Replaces every Sin -> Pow(2) pair with the polynomial; returns the nodes in a valid order."""
-    consumers = {}
-    for node in nodes:
-        for name in node.input:
-            consumers.setdefault(name, []).append(node)
-    constants = {n.output[0]: numpy_helper.to_array(n.attribute[0].t) for n in nodes if n.op_type == "Constant" and n.attribute}
-    constants.update({init.name: numpy_helper.to_array(init) for init in initializers})
-    dropped, added, count = set(), [], 0
-    for node in nodes:
-        users = consumers.get(node.output[0], [])
-        if node.op_type != "Sin" or len(users) != 1 or users[0].op_type != "Pow":
-            continue
-        power = users[0]
-        exponent = constants.get(power.input[1])
-        if power.input[0] != node.output[0] or exponent is None or exponent.size != 1 or float(exponent.reshape(-1)[0]) != 2.0:
-            continue
-        count += 1
-        p, y, degree = node.name + "/fs", node.input[0], len(SIN2) - 1
-        added.append(constant(p + "/invpi", np.float32(1 / np.pi)))
-        steps = [("Mul", [y, p + "/invpi"], p + "/u"), ("Round", [p + "/u"], p + "/k"), ("Sub", [p + "/u", p + "/k"], p + "/r"), ("Mul", [p + "/r", p + "/r"], p + "/z")]
-        added.append(constant(f"{p}/c{degree}", np.float32(SIN2[degree])))
-        acc = f"{p}/c{degree}"
-        for k in range(degree - 1, -1, -1):
-            added.append(constant(f"{p}/c{k}", np.float32(SIN2[k])))
-            steps.append(("Mul", [acc, p + "/z"], f"{p}/m{k}"))
-            steps.append(("Add", [f"{p}/m{k}", f"{p}/c{k}"], f"{p}/q{k}"))
-            acc = f"{p}/q{k}"
-        steps.append(("Mul", [acc, p + "/z"], power.output[0]))
-        added += [helper.make_node(op, ins, [out], name=out) for op, ins, out in steps]
-        dropped |= {id(node), id(power)}
-    if count != SNAKES:
-        fail(f"expected {SNAKES} Snake activations in the trunk, found {count}; is this sherpa-onnx's kokoro-multi-lang-v1_0?")
-    # The exponents the Pow nodes read are left without a reader.
-    kept = [node for node in nodes if id(node) not in dropped]
-    read = {name for node in kept + added for name in node.input}
-    kept = [node for node in kept if node.op_type != "Constant" or node.output[0] in read]
-    # The new nodes must come before what reads them.
-    pending = kept + added
-    produced = set(graph_inputs) | {init.name for init in initializers}
-    ordered = []
-    while pending:
-        later = []
-        for node in pending:
-            if all(name == "" or name in produced for name in node.input):
-                ordered.append(node)
-                produced.update(node.output)
-            else:
-                later.append(node)
-        if len(later) == len(pending):
-            fail("the trunk could not be ordered")
-        pending = later
-    return ordered
 
 
 def polyphase(nodes, initializers):
@@ -348,6 +288,30 @@ def prune(nodes, initializers, outputs):
     return nodes, [init for init in initializers if init.name in read]
 
 
+def write_generator(graph, producers, path):
+    """Writes the generator's weights, under the names PyTorch gave them."""
+    nodes, initializers = cut(graph, producers, {HAR, X, STYLE}, [AUDIO])
+    weights = {init.name: init for init in initializers}
+    tensors = {}
+    # The export folds weight normalization and renames those kernels, so take each from its node.
+    for node in nodes:
+        if node.op_type in ("Conv", "ConvTranspose") and len(node.input) == 3:
+            name = node.name.removeprefix(GENERATOR).rsplit("/", 1)[0].replace("/", ".")
+            tensors[f"{name}.weight"], tensors[f"{name}.bias"] = weights[node.input[1]], weights[node.input[2]]
+    for name, init in weights.items():
+        short = name.removeprefix(GENERATOR_PARAMETERS)
+        if ".fc." in short or ".alpha" in short or short.startswith("stft."):
+            tensors[short] = init
+    if len(tensors) != GENERATOR_TENSORS:
+        fail(f"expected {GENERATOR_TENSORS} tensors in the generator, found {len(tensors)}; is this sherpa-onnx's kokoro-multi-lang-v1_0?")
+    with open(path, "wb") as file:
+        file.write(GENERATOR_MAGIC + struct.pack("<I", len(tensors)))
+        for name, init in tensors.items():
+            data = numpy_helper.to_array(init).astype("<f4")
+            encoded = name.encode()
+            file.write(struct.pack("<I", len(encoded)) + encoded + struct.pack(f"<{data.ndim + 1}I", data.ndim, *data.shape) + data.tobytes())
+
+
 def value(name, shape):
     return helper.make_tensor_value_info(name, TensorProto.FLOAT, shape)
 
@@ -361,11 +325,44 @@ def save(source, name, nodes, initializers, inputs, outputs, path, metadata=Fals
     onnx.save(model, path)
 
 
+def write_openvino(source, producers, out):
+    """Writes the generator as trunk.onnx and tail.onnx for OpenVINO's ARM plugin at f16."""
+    graph = source.graph
+    # Trunk: the generator's residual blocks and upsamplers.
+    nodes, initializers = cut(graph, producers, {HAR, X, STYLE}, [Y])
+    nodes, upsamplers = polyphase(nodes, initializers)
+    nodes = split_convolutions(nodes, initializers)
+    nodes, norms = explicit_norms(nodes, initializers)
+    if upsamplers != UPSAMPLERS or norms != NORMS:
+        fail(f"expected {UPSAMPLERS} upsamplers and {NORMS} normalizations in the trunk, found {upsamplers} and {norms}")
+    nodes, initializers = prune(nodes, initializers, [Y])
+    inputs = [value(HAR, [1, 22, "L"]), value(X, [1, 512, "T"]), value(STYLE, [1, 128])]
+    save(source, "trunk", nodes, initializers, inputs, [value(Y, [1, 128, "N"])], os.path.join(out, "trunk.onnx"))
+
+    # Tail: the last convolution and the inverse STFT. OpenVINO needs the final Squeeze's result
+    # shape spelled out, so it becomes a Reshape to one dimension.
+    nodes, initializers = cut(graph, producers, {Y}, [AUDIO])
+    last = producers[AUDIO]
+    if last.op_type != "Squeeze" or len(last.input) != 1 or last.attribute:
+        fail("the model does not end in the Squeeze this script expects")
+    nodes = [node for node in nodes if node is not last]
+    nodes += [constant("tail/flat", np.array([-1], dtype=np.int64)), helper.make_node("Reshape", [last.input[0], "tail/flat"], [AUDIO])]
+    # The inverse STFT is two ConvTranspose, which the ARM plugin gets wrong at any precision.
+    # It ends in their difference, which the plugin does not compile once they are polyphase
+    # Convs ("Check 'any_of(scale.size(), OC, 1U)' failed"), so the second is negated and added.
+    nodes, differences = add_negated(nodes, initializers)
+    nodes, upsamplers = polyphase(nodes, initializers)
+    if upsamplers != 2 or differences != 1:
+        fail(f"expected the inverse STFT's 2 ConvTranspose and their difference in the tail, found {upsamplers} and {differences}")
+    nodes, initializers = prune(nodes, initializers, [AUDIO])
+    save(source, "tail", nodes, initializers, [value(Y, [1, 128, "N"])], [value(AUDIO, ["A"])], os.path.join(out, "tail.onnx"))
+
+
 def main():
-    if len(sys.argv) != 4 or sys.argv[3] not in ("bf16", "f16"):
-        fail("usage: split_kokoro.py MODEL.onnx OUT_DIR bf16|f16")
-    source_path, out, precision = sys.argv[1], sys.argv[2], sys.argv[3]
-    stamp = f"{FORMAT} {precision} {os.path.getsize(source_path)}\n"
+    if len(sys.argv) != 4 or sys.argv[3] not in ("native", "f16"):
+        fail("usage: split_kokoro.py MODEL.onnx OUT_DIR native|f16")
+    source_path, out, kind = sys.argv[1], sys.argv[2], sys.argv[3]
+    stamp = f"{FORMAT} {kind} {os.path.getsize(source_path)}\n"
     stamp_path = os.path.join(out, "format")
     if os.path.isfile(stamp_path) and open(stamp_path).read() == stamp:
         return
@@ -395,42 +392,18 @@ def main():
     pack.append(helper.make_node("Concat", ["pk/magic", "pk/har_len", "pk/x_len", "pk/har_flat", "pk/x_flat", "pk/style_flat"], [AUDIO], axis=0))
     save(source, "front", nodes + pack, initializers, list(graph.input), [value(AUDIO, ["n"])], os.path.join(out, "front.onnx"), metadata=True)
 
-    # Trunk: the generator's residual blocks and upsamplers.
-    nodes, initializers = cut(graph, producers, {HAR, X, STYLE}, [Y])
-    if precision == "bf16":
-        nodes = fast_sin(nodes, [HAR, X, STYLE], initializers)
+    if kind == "native":
+        write_generator(graph, producers, os.path.join(out, "generator.bin"))
+        # What OpenVINO ran on this processor before.
+        for name in ("trunk.onnx", "tail.onnx"):
+            if os.path.exists(os.path.join(out, name)):
+                os.remove(os.path.join(out, name))
     else:
-        nodes, upsamplers = polyphase(nodes, initializers)
-        nodes = split_convolutions(nodes, initializers)
-        nodes, norms = explicit_norms(nodes, initializers)
-        if upsamplers != UPSAMPLERS or norms != NORMS:
-            fail(f"expected {UPSAMPLERS} upsamplers and {NORMS} normalizations in the trunk, found {upsamplers} and {norms}")
-        nodes, initializers = prune(nodes, initializers, [Y])
-    inputs = [value(HAR, [1, 22, "L"]), value(X, [1, 512, "T"]), value(STYLE, [1, 128])]
-    save(source, "trunk", nodes, initializers, inputs, [value(Y, [1, 128, "N"])], os.path.join(out, "trunk.onnx"))
-
-    # Tail: the last convolution and the inverse STFT. OpenVINO needs the final Squeeze's result
-    # shape spelled out, so it becomes a Reshape to one dimension.
-    nodes, initializers = cut(graph, producers, {Y}, [AUDIO])
-    last = producers[AUDIO]
-    if last.op_type != "Squeeze" or len(last.input) != 1 or last.attribute:
-        fail("the model does not end in the Squeeze this script expects")
-    nodes = [node for node in nodes if node is not last]
-    nodes += [constant("tail/flat", np.array([-1], dtype=np.int64)), helper.make_node("Reshape", [last.input[0], "tail/flat"], [AUDIO])]
-    if precision == "f16":
-        # The inverse STFT is two ConvTranspose, which the ARM plugin gets wrong at any precision.
-        # It ends in their difference, which the plugin does not compile once they are polyphase
-        # Convs ("Check 'any_of(scale.size(), OC, 1U)' failed"), so the second is negated and added.
-        nodes, differences = add_negated(nodes, initializers)
-        nodes, upsamplers = polyphase(nodes, initializers)
-        if upsamplers != 2 or differences != 1:
-            fail(f"expected the inverse STFT's 2 ConvTranspose and their difference in the tail, found {upsamplers} and {differences}")
-        nodes, initializers = prune(nodes, initializers, [AUDIO])
-    save(source, "tail", nodes, initializers, [value(Y, [1, 128, "N"])], [value(AUDIO, ["A"])], os.path.join(out, "tail.onnx"))
+        write_openvino(source, producers, out)
 
     with open(stamp_path, "w") as file:
         file.write(stamp)
-    print(f"Kokoro v1.0 fast-path models ({precision}) written to {out}")
+    print(f"Kokoro v1.0 fast-path models ({kind}) written to {out}")
 
 
 if __name__ == "__main__":

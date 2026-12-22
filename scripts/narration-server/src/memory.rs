@@ -479,7 +479,7 @@ pub fn release_free_heap() {
 /// same speed). The allocator reads `MallocLargeCache` only as the process starts, so the server
 /// starts itself again with it set.
 pub fn tune_allocator() {
-    // Cap oneDNN's process-wide primitive cache before OpenVINO loads: Kokoro's dynamic sentence
+    // Cap oneDNN's process-wide primitive cache before OpenVINO loads (Apple silicon): Kokoro's dynamic sentence
     // lengths otherwise accumulate hundreds of MB of cached primitives that release_memory() never
     // clears (64 entries keeps RSS flat with slightly better throughput on Z1 Extreme).
     for key in ["ONEDNN_PRIMITIVE_CACHE_CAPACITY", "DNNL_PRIMITIVE_CACHE_CAPACITY"] {
