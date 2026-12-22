@@ -294,11 +294,19 @@ class DownloadForegroundService : Service() {
 
         val title =
             getString(
-                if (progress.unfinished > 0) R.string.download_notif_active else R.string.download_notif_done,
+                when {
+                    progress.unfinished > 0 -> R.string.download_notif_active
+                    progress.isPaused -> R.string.download_notif_paused
+                    else -> R.string.download_notif_done
+                },
             )
         val body =
             progress.activeTitle
-                ?: "Pending ${progress.pending}, active ${progress.active}, completed ${progress.completed}, failed ${progress.failed}"
+                ?: if (progress.isPaused) {
+                    "Paused ${progress.paused}, completed ${progress.completed}, failed ${progress.failed}"
+                } else {
+                    "Pending ${progress.pending}, active ${progress.active}, completed ${progress.completed}, failed ${progress.failed}"
+                }
         val max = progress.total.coerceAtLeast(1)
         val done = (progress.completed + progress.failed + progress.cancelled).coerceAtMost(max)
 

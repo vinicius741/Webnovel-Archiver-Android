@@ -266,4 +266,8 @@ data class DownloadProgress(
 ) {
     val unfinished: Int
         get() = pending + active
+
+    /** Nothing is running, but paused chapters are still to come, so the queue is not finished. */
+    val isPaused: Boolean
+        get() = unfinished == 0 && paused > 0
 }

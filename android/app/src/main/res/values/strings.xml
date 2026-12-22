@@ -19,6 +19,7 @@
   <string name="download_channel_desc">Chapter download progress</string>
   <string name="download_notif_active">Downloading chapters</string>
   <string name="download_notif_done">Downloads finished</string>
+  <string name="download_notif_paused">Downloads paused</string>
   <string name="download_notif_blocked_title">%1$s needs a quick check</string>
   <string name="download_notif_blocked_body">Downloads from %1$s are paused until you verify. Tap to verify; other sites keep going.</string>
   <string name="download_notif_blocked_unknown_site">A site</string>

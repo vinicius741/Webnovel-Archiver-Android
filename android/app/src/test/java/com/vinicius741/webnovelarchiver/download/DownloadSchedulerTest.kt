@@ -4,11 +4,33 @@ import com.vinicius741.webnovelarchiver.domain.model.Chapter
 import com.vinicius741.webnovelarchiver.domain.model.DownloadJob
 import com.vinicius741.webnovelarchiver.domain.model.SourceDownloadSettings
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import kotlin.random.Random
 
 class DownloadSchedulerTest {
+    @Test
+    fun aQueueWithPausedChaptersLeftIsPausedNotFinished() {
+        fun progress(
+            active: Int = 0,
+            paused: Int = 0,
+        ) = DownloadProgress(
+            pending = 0,
+            active = active,
+            completed = 68,
+            failed = 0,
+            cancelled = 0,
+            paused = paused,
+            total = 68 + active + paused,
+            activeTitle = null,
+        )
+
+        assertTrue(progress(paused = 7).isPaused)
+        assertFalse(progress(active = 1, paused = 6).isPaused)
+        assertFalse(progress().isPaused)
+    }
+
     @Test
     fun selectsOneJobFromEachParallelSource() {
         val selected =
