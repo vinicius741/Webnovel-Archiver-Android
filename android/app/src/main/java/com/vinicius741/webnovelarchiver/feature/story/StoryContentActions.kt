@@ -37,8 +37,8 @@ internal fun ScreenHost.applyCleanup(story: Story) {
     }
 }
 
-@Suppress("TooGenericExceptionCaught", "InstanceOfCheckForException")
 // E1: route non-cancellation failures through the user-facing error path.
+@Suppress("TooGenericExceptionCaught", "InstanceOfCheckForException")
 private fun ScreenHost.runCleanup(
     story: Story,
     downloaded: List<Chapter>,
@@ -98,11 +98,11 @@ internal fun ScreenHost.generateConfiguredEpub(story: Story) {
     }
 }
 
+// E1: route non-cancellation failures through the user-facing error path.
 @Suppress(
     "TooGenericExceptionCaught",
     "InstanceOfCheckForException",
 )
-// E1: route non-cancellation failures through the user-facing error path.
 internal fun ScreenHost.generateEpub(
     story: Story,
     chapters: List<Chapter>,
