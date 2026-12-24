@@ -62,11 +62,11 @@ internal fun ScreenHost.queueDownload(
     }
 }
 
+// Route non-cancellation failures through the user-facing error path.
 @Suppress(
     "TooGenericExceptionCaught",
     "InstanceOfCheckForException",
 )
-// Route non-cancellation failures through the user-facing error path.
 internal fun ScreenHost.syncStory(
     url: String,
     tabId: String?,
@@ -113,12 +113,13 @@ internal fun ScreenHost.syncStory(
  * Syncs an existing story in place, driving the Details screen's inline operation UI (button flips
  * to "Syncing..." + a live status line) instead of navigating to a full-screen "Working" page —
  * that flow is reserved for brand-new fetches where no Details screen exists yet.
+ *
+ * Routes non-cancellation failures through the user-facing error path.
  */
 @Suppress(
     "TooGenericExceptionCaught",
     "InstanceOfCheckForException",
 )
-// Route non-cancellation failures through the user-facing error path.
 internal fun ScreenHost.syncStory(
     story: Story,
     mode: StorySyncMode = StorySyncMode.Default,
